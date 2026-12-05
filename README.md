@@ -11,7 +11,7 @@ Deterministic, scriptable Tallyfy workflow automation for your terminal.
 
 Tallyfy already has a web UI (for people), a REST API (for embedding), and an [MCP server](https://tallyfy.com/products/pro/integrations/mcp-server/) (for AI assistants). The CLI is the fourth surface: the one built for repeatable, headless automation. Same engine underneath, a different job.
 
-> **Vocabulary.** Tallyfy's UI says *blueprint* and *process*; the API says *checklist* and *run*. This CLI leads with the UI words and accepts the API words as aliases (`tallyfy checklist list` works too).
+> **Vocabulary.** Tallyfy's app says *template* and *process*; the API says *checklist* and *run*. This CLI's commands are `blueprint` and `process`, with `checklist` and `runs` as aliases (`tallyfy checklist list` works too).
 
 ## Install
 

@@ -25,7 +25,7 @@ func init() {
 			Short:   "Manage processes (running instances of blueprints; API name: run)",
 			Long: `Manage processes - live instances launched from a blueprint.
 
-Tallyfy's UI calls these "processes"; the API calls them "runs". Launch one
+Tallyfy's app calls these "processes"; the API calls them "runs". Launch one
 process or many (from a CSV), inspect status, and archive when finished.`,
 		}
 		cmd.AddCommand(

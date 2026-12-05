@@ -26,9 +26,9 @@ Launch processes, complete tasks, export and import blueprints, and gate
 CI/CD pipelines on human approvals - deterministically, from any terminal
 or pipeline, on macOS, Windows, and Linux.
 
-Vocabulary: Tallyfy's UI says "blueprint" and "process"; the API says
-"checklist" and "run". This CLI leads with the UI words and accepts the
-API words as aliases.
+Vocabulary: Tallyfy's app says "template" and "process"; the API says
+"checklist" and "run". This CLI's commands are "blueprint" and "process",
+with "checklist" and "runs" as aliases.
 
 Docs:   https://tallyfy.com/products/pro/integrations/cli/
 Source: https://github.com/tallyfy/cli`,

@@ -31,9 +31,9 @@ func init() {
 			Short:   "Manage blueprints (workflow templates; API name: checklist)",
 			Long: `Manage blueprints - reusable workflow templates.
 
-Tallyfy's UI calls these "blueprints"; the API calls them "checklists". This
-command accepts either name. Use export/import to keep blueprints in version
-control and promote them across organizations.`,
+Tallyfy's app calls these "templates"; the API calls them "checklists". This
+command answers to "blueprint" or "checklist". Use export/import to keep
+blueprints in version control and promote them across organizations.`,
 		}
 		cmd.AddCommand(
 			blueprintListCmd(),
