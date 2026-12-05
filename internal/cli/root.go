@@ -28,7 +28,7 @@ or pipeline, on macOS, Windows, and Linux.
 
 Vocabulary: Tallyfy's app says "template" and "process"; the API says
 "checklist" and "run". This CLI's commands are "blueprint" and "process",
-and the API words work as aliases.
+with "checklist" and "runs" as aliases.
 
 Docs:   https://tallyfy.com/products/pro/integrations/cli/
 Source: https://github.com/tallyfy/cli`,
