@@ -12,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tallyfy/cli/internal/mcpconfig"
 )
 
 // binPath is the compiled test binary, built once in TestMain.
@@ -48,6 +51,7 @@ type mockAPI struct {
 	runPosts          int
 	deletes           int
 	completePosts     int      // POSTs to /runs/{run}/completed-tasks
+	taskReads         int      // GETs of run_1's task list or of task_1
 	koFetches         int      // GETs of bp_1 (the kick-off field lookup)
 	lastRunBody       string   // most recent POST /runs request body
 	runBodies         []string // every POST /runs request body, in order
@@ -131,7 +135,15 @@ func (a *mockAPI) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 201, `{"data":{"id":"run_9","name":"launched","status":"active"}}`)
 	case r.Method == "GET" && path == "/organizations/org_test/runs/run_1/tasks":
+		a.mu.Lock()
+		a.taskReads++
+		a.mu.Unlock()
 		writeJSON(w, 200, `{"data":[{"id":"task_1","title":"Approve","status":"active"},{"id":"task_2","title":"Sign","status":"completed"}]}`)
+	case r.Method == "GET" && path == "/organizations/org_test/runs/run_1/tasks/task_1":
+		a.mu.Lock()
+		a.taskReads++
+		a.mu.Unlock()
+		writeJSON(w, 200, `{"data":{"id":"task_1","title":"Approve","status":"active"}}`)
 	case r.Method == "POST" && path == "/organizations/org_test/runs/run_1/completed-tasks":
 		a.mu.Lock()
 		a.completePosts++
@@ -170,6 +182,13 @@ type result struct {
 // credentials, plus any extra args. token overrides the api-key when non-empty.
 func run(t *testing.T, baseURL, token string, args ...string) result {
 	t.Helper()
+	return runIn(t, "", baseURL, token, args...)
+}
+
+// runIn is run with the binary started in dir. An empty dir keeps the test's
+// own working directory.
+func runIn(t *testing.T, dir, baseURL, token string, args ...string) result {
+	t.Helper()
 	if token == "" {
 		token = e2eToken
 	}
@@ -180,6 +199,7 @@ func run(t *testing.T, baseURL, token string, args ...string) result {
 		"--no-input",
 	}, args...)
 	cmd := exec.Command(binPath, full...)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"TALLYFY_NO_UPDATE_CHECK=1",
 		"TALLYFY_API_TOKEN=", // force the flag path, not a stray env token
@@ -327,6 +347,50 @@ func TestPermissionDenyWinsOverYes(t *testing.T) {
 	if api.deletes != 0 {
 		t.Errorf("denied delete still hit the API %d time(s)", api.deletes)
 	}
+}
+
+// Reads are guarded too, each under its own verb. Denying a command's own
+// verb refuses it before any request reaches the API. Denying only the other
+// verb leaves it working, and that request is counted, which shows the
+// zero-reads check on the denied run can fail. A command checked under the
+// wrong verb fails here too.
+func TestPermissionDenyBlocksTaskReads(t *testing.T) {
+	for _, tc := range []struct {
+		name, verb, otherVerb string
+		args                  []string
+	}{
+		{name: "task list", verb: "list", otherVerb: "get", args: []string{"task", "list", "--process", "run_1"}},
+		{name: "task get", verb: "get", otherVerb: "list", args: []string{"task", "get", "task_1", "--process", "run_1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			own, ownReads := runTaskReadWithDeny(t, "Task("+tc.verb+")", tc.args)
+			if own.code != 4 {
+				t.Errorf("deny Task(%s): exit = %d, want 4 (permission); stderr=%s", tc.verb, own.code, own.stderr)
+			}
+			if ownReads != 0 {
+				t.Errorf("deny Task(%s): the API still served %d task read(s)", tc.verb, ownReads)
+			}
+
+			other, otherReads := runTaskReadWithDeny(t, "Task("+tc.otherVerb+")", tc.args)
+			if other.code != 0 || otherReads == 0 || !strings.Contains(other.stdout, "task_1") {
+				t.Errorf("deny only Task(%s): exit = %d, reads = %d, want 0 and at least 1 with task_1 printed; stderr=%s",
+					tc.otherVerb, other.code, otherReads, other.stderr)
+			}
+		})
+	}
+}
+
+// runTaskReadWithDeny runs args against a fresh mock API with one deny rule,
+// and returns the result and how many task reads reached the mock.
+func runTaskReadWithDeny(t *testing.T, rule string, args []string) (result, int) {
+	t.Helper()
+	api, srv := newMockAPI()
+	t.Cleanup(srv.Close)
+	settings := `{"permissions":{"deny":["` + rule + `"]}}`
+	res := run(t, srv.URL, "", append([]string{"--settings", settings}, args...)...)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	return res, api.taskReads
 }
 
 func TestBulkPartialExit9(t *testing.T) {
@@ -649,6 +713,67 @@ func TestConfigListLocalOnly(t *testing.T) {
 	for _, want := range []string{"output", "baseUrl"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Errorf("config list output missing key %q; got:\n%s", want, res.stdout)
+		}
+	}
+}
+
+// `mcp snippet` with no --client prints the Claude Code line, its help names
+// each accepted client, and every client the help offers produces a snippet.
+// The default was once "claude", which the snippet builder rejects, so the
+// bare command always failed.
+func TestMCPSnippetDefaultClient(t *testing.T) {
+	// mcp commands are local: a dead URL proves no request is made.
+	const unused = "http://127.0.0.1:9"
+	// A .tallyfy folder makes the temp dir the project, so nothing is written
+	// to a project further up the tree.
+	project := t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, ".tallyfy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res := runIn(t, project, unused, "", "mcp", "add", "tallyfy"); res.code != 0 {
+		t.Fatalf("mcp add: exit = %d, want 0; stderr=%s", res.code, res.stderr)
+	}
+
+	res := runIn(t, project, unused, "", "mcp", "snippet", "tallyfy")
+	if res.code != 0 {
+		t.Fatalf("mcp snippet: exit = %d, want 0; stderr=%s", res.code, res.stderr)
+	}
+	if want := "claude mcp add --transport http tallyfy "; !strings.HasPrefix(res.stdout, want) {
+		t.Errorf("mcp snippet printed %q, want a line starting %q", res.stdout, want)
+	}
+
+	// Only the --client flag's own help counts: the examples above it and
+	// cobra's "(default ...)" note would name a client even if the help did not.
+	help := runIn(t, project, unused, "", "mcp", "snippet", "--help")
+	if help.code != 0 {
+		t.Fatalf("mcp snippet --help: exit = %d, want 0; stderr=%s", help.code, help.stderr)
+	}
+	clientFlag := regexp.MustCompile(`^\s*(-\w, )?--client\s`)
+	flagHelp := ""
+	for _, line := range strings.Split(help.stdout, "\n") {
+		if clientFlag.MatchString(line) {
+			flagHelp, _, _ = strings.Cut(line, "(default ")
+			break
+		}
+	}
+	if flagHelp == "" {
+		t.Fatalf("mcp snippet --help has no --client flag line:\n%s", help.stdout)
+	}
+	for _, client := range []string{"claude-code", "claude-desktop", "cursor"} {
+		if !strings.Contains(flagHelp, client) {
+			t.Errorf("the --client help %q does not name %q", strings.TrimSpace(flagHelp), client)
+		}
+	}
+
+	// The help lists mcpconfig.SupportedClients, so each of them must produce
+	// a snippet. A client the help offers but the builder rejects is how the
+	// old "claude" default failed.
+	if len(mcpconfig.SupportedClients) == 0 {
+		t.Fatal("mcpconfig.SupportedClients is empty, so no client is checked")
+	}
+	for _, client := range mcpconfig.SupportedClients {
+		if res := runIn(t, project, unused, "", "mcp", "snippet", "tallyfy", "--client", client); res.code != 0 {
+			t.Errorf("mcp snippet --client %s: exit = %d, want 0; stderr=%s", client, res.code, res.stderr)
 		}
 	}
 }

@@ -58,6 +58,9 @@ func newTaskListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := ctx.Guard("Task", "list", "", hooks.Payload{}); err != nil {
+				return err
+			}
 
 			process, _ := cmd.Flags().GetString("process")
 			mine, _ := cmd.Flags().GetBool("mine")
@@ -117,6 +120,9 @@ func newTaskGetCmd() *cobra.Command {
 				return err
 			}
 			taskID := args[0]
+			if err := ctx.Guard("Task", "get", "", hooks.Payload{Resource: "task", ID: taskID}); err != nil {
+				return err
+			}
 			process, _ := cmd.Flags().GetString("process")
 
 			var (
