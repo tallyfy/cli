@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tallyfy/cli/internal/mcpconfig"
 )
 
 // binPath is the compiled test binary, built once in TestMain.
@@ -346,37 +348,47 @@ func TestPermissionDenyWinsOverYes(t *testing.T) {
 	}
 }
 
-// Reads are guarded too: a deny rule on Task(list) or Task(get) must refuse
-// the command before it reaches the API. The same command without the rule
-// must succeed and be counted, so a count of zero means something.
+// Reads are guarded too, each under its own verb. Denying a command's own
+// verb refuses it before any request reaches the API. Denying only the other
+// verb leaves it working, and that request is counted, so the zero above
+// means something and a command checked under the wrong verb fails here.
 func TestPermissionDenyBlocksTaskReads(t *testing.T) {
-	const deny = `{"permissions":{"deny":["Task(list)","Task(get)"]}}`
-	for _, args := range [][]string{
-		{"task", "list", "--process", "run_1"},
-		{"task", "get", "task_1", "--process", "run_1"},
+	for _, tc := range []struct {
+		name, otherVerb string
+		args            []string
+	}{
+		{name: "list", otherVerb: "get", args: []string{"task", "list", "--process", "run_1"}},
+		{name: "get", otherVerb: "list", args: []string{"task", "get", "task_1", "--process", "run_1"}},
 	} {
-		api, srv := newMockAPI()
-		denied := run(t, srv.URL, "", append([]string{"--settings", deny}, args...)...)
-		api.mu.Lock()
-		deniedReads := api.taskReads
-		api.mu.Unlock()
-		allowed := run(t, srv.URL, "", args...)
-		api.mu.Lock()
-		allowedReads := api.taskReads - deniedReads
-		api.mu.Unlock()
-		srv.Close()
+		t.Run(tc.name, func(t *testing.T) {
+			own, ownReads := runTaskReadWithDeny(t, "Task("+tc.name+")", tc.args)
+			if own.code != 4 {
+				t.Errorf("deny Task(%s): exit = %d, want 4 (permission); stderr=%s", tc.name, own.code, own.stderr)
+			}
+			if ownReads != 0 {
+				t.Errorf("deny Task(%s): the API still served %d task read(s)", tc.name, ownReads)
+			}
 
-		if denied.code != 4 {
-			t.Errorf("%v with the deny rule: exit = %d, want 4 (permission); stderr=%s", args, denied.code, denied.stderr)
-		}
-		if deniedReads != 0 {
-			t.Errorf("%v with the deny rule still read tasks from the API %d time(s)", args, deniedReads)
-		}
-		if allowed.code != 0 || allowedReads == 0 || !strings.Contains(allowed.stdout, "task_1") {
-			t.Errorf("%v without the rule: exit = %d, reads = %d, want 0 and at least 1 with task_1 printed; stderr=%s",
-				args, allowed.code, allowedReads, allowed.stderr)
-		}
+			other, otherReads := runTaskReadWithDeny(t, "Task("+tc.otherVerb+")", tc.args)
+			if other.code != 0 || otherReads == 0 || !strings.Contains(other.stdout, "task_1") {
+				t.Errorf("deny only Task(%s): exit = %d, reads = %d, want 0 and at least 1 with task_1 printed; stderr=%s",
+					tc.otherVerb, other.code, otherReads, other.stderr)
+			}
+		})
 	}
+}
+
+// runTaskReadWithDeny runs args against a fresh mock API with one deny rule,
+// and returns the result and how many task reads reached the mock.
+func runTaskReadWithDeny(t *testing.T, rule string, args []string) (result, int) {
+	t.Helper()
+	api, srv := newMockAPI()
+	t.Cleanup(srv.Close)
+	settings := `{"permissions":{"deny":["` + rule + `"]}}`
+	res := run(t, srv.URL, "", append([]string{"--settings", settings}, args...)...)
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	return res, api.taskReads
 }
 
 func TestBulkPartialExit9(t *testing.T) {
@@ -727,10 +739,25 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 		t.Errorf("mcp snippet printed %q, want a line starting %q", res.stdout, want)
 	}
 
+	// Only the --client flag's own help counts: the examples above it and
+	// cobra's "(default ...)" note would name a client even if the help did not.
 	help := runIn(t, project, unused, "", "mcp", "snippet", "--help")
-	for _, client := range []string{"claude-code", "claude-desktop", "cursor"} {
-		if !strings.Contains(help.stdout, client) {
-			t.Errorf("mcp snippet --help does not name %q:\n%s", client, help.stdout)
+	if help.code != 0 {
+		t.Fatalf("mcp snippet --help: exit = %d, want 0; stderr=%s", help.code, help.stderr)
+	}
+	flagHelp := ""
+	for _, line := range strings.Split(help.stdout, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "--client ") {
+			flagHelp, _, _ = strings.Cut(line, "(default ")
+			break
+		}
+	}
+	if flagHelp == "" || len(mcpconfig.SupportedClients) == 0 {
+		t.Fatalf("no --client flag line, or no supported clients to look for; help:\n%s", help.stdout)
+	}
+	for _, client := range mcpconfig.SupportedClients {
+		if !strings.Contains(flagHelp, client) {
+			t.Errorf("the --client help %q does not name %q", strings.TrimSpace(flagHelp), client)
 		}
 	}
 }
