@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/mcpconfig"
@@ -137,7 +139,8 @@ func mcpSnippetCmd() *cobra.Command {
 		Long: `Print the configuration block to paste into an AI client so it can reach
 one of your configured MCP servers.
 
-  tallyfy mcp snippet tallyfy --client claude`,
+  tallyfy mcp snippet tallyfy                     # for Claude Code, the default
+  tallyfy mcp snippet tallyfy --client cursor`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, false)
@@ -162,6 +165,6 @@ one of your configured MCP servers.
 			return nil
 		},
 	}
-	cmd.Flags().String("client", "claude", "target AI client (e.g. claude)")
+	cmd.Flags().String("client", "claude-code", "target AI client: "+strings.Join(mcpconfig.SupportedClients, ", "))
 	return cmd
 }
