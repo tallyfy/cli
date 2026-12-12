@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -350,23 +351,24 @@ func TestPermissionDenyWinsOverYes(t *testing.T) {
 
 // Reads are guarded too, each under its own verb. Denying a command's own
 // verb refuses it before any request reaches the API. Denying only the other
-// verb leaves it working, and that request is counted, so the zero above
-// means something and a command checked under the wrong verb fails here.
+// verb leaves it working, and that request is counted, which shows the
+// zero-reads check on the denied run can fail. A command checked under the
+// wrong verb fails here too.
 func TestPermissionDenyBlocksTaskReads(t *testing.T) {
 	for _, tc := range []struct {
-		name, otherVerb string
-		args            []string
+		name, verb, otherVerb string
+		args                  []string
 	}{
-		{name: "list", otherVerb: "get", args: []string{"task", "list", "--process", "run_1"}},
-		{name: "get", otherVerb: "list", args: []string{"task", "get", "task_1", "--process", "run_1"}},
+		{name: "task list", verb: "list", otherVerb: "get", args: []string{"task", "list", "--process", "run_1"}},
+		{name: "task get", verb: "get", otherVerb: "list", args: []string{"task", "get", "task_1", "--process", "run_1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			own, ownReads := runTaskReadWithDeny(t, "Task("+tc.name+")", tc.args)
+			own, ownReads := runTaskReadWithDeny(t, "Task("+tc.verb+")", tc.args)
 			if own.code != 4 {
-				t.Errorf("deny Task(%s): exit = %d, want 4 (permission); stderr=%s", tc.name, own.code, own.stderr)
+				t.Errorf("deny Task(%s): exit = %d, want 4 (permission); stderr=%s", tc.verb, own.code, own.stderr)
 			}
 			if ownReads != 0 {
-				t.Errorf("deny Task(%s): the API still served %d task read(s)", tc.name, ownReads)
+				t.Errorf("deny Task(%s): the API still served %d task read(s)", tc.verb, ownReads)
 			}
 
 			other, otherReads := runTaskReadWithDeny(t, "Task("+tc.otherVerb+")", tc.args)
@@ -715,9 +717,10 @@ func TestConfigListLocalOnly(t *testing.T) {
 	}
 }
 
-// `mcp snippet` with no --client prints the Claude Code line, and its help
-// names every client it accepts. The default was once "claude", which the
-// snippet builder rejects, so the bare command always failed.
+// `mcp snippet` with no --client prints the Claude Code line, its help names
+// each accepted client, and every client the help offers produces a snippet.
+// The default was once "claude", which the snippet builder rejects, so the
+// bare command always failed.
 func TestMCPSnippetDefaultClient(t *testing.T) {
 	// mcp commands are local: a dead URL proves no request is made.
 	const unused = "http://127.0.0.1:9"
@@ -745,19 +748,32 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 	if help.code != 0 {
 		t.Fatalf("mcp snippet --help: exit = %d, want 0; stderr=%s", help.code, help.stderr)
 	}
+	clientFlag := regexp.MustCompile(`^\s*(-\w, )?--client\s`)
 	flagHelp := ""
 	for _, line := range strings.Split(help.stdout, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "--client ") {
+		if clientFlag.MatchString(line) {
 			flagHelp, _, _ = strings.Cut(line, "(default ")
 			break
 		}
 	}
-	if flagHelp == "" || len(mcpconfig.SupportedClients) == 0 {
-		t.Fatalf("no --client flag line, or no supported clients to look for; help:\n%s", help.stdout)
+	if flagHelp == "" {
+		t.Fatalf("mcp snippet --help has no --client flag line:\n%s", help.stdout)
 	}
-	for _, client := range mcpconfig.SupportedClients {
+	for _, client := range []string{"claude-code", "claude-desktop", "cursor"} {
 		if !strings.Contains(flagHelp, client) {
 			t.Errorf("the --client help %q does not name %q", strings.TrimSpace(flagHelp), client)
+		}
+	}
+
+	// The help lists mcpconfig.SupportedClients, so each of them must produce
+	// a snippet. A client the help offers but the builder rejects is how the
+	// old "claude" default failed.
+	if len(mcpconfig.SupportedClients) == 0 {
+		t.Fatal("mcpconfig.SupportedClients is empty, so no client is checked")
+	}
+	for _, client := range mcpconfig.SupportedClients {
+		if res := runIn(t, project, unused, "", "mcp", "snippet", "tallyfy", "--client", client); res.code != 0 {
+			t.Errorf("mcp snippet --client %s: exit = %d, want 0; stderr=%s", client, res.code, res.stderr)
 		}
 	}
 }
