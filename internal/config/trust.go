@@ -2,33 +2,72 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-// trusts reports whether the user trusted projectDir itself. Trusting a folder
-// says nothing about the folders above or below it.
-func (s *State) trusts(projectDir string) bool {
-	return slices.ContainsFunc(s.TrustedWorkspaces, func(w string) bool { return sameDir(w, projectDir) })
+// lstat is os.Lstat. A test replaces it to see which paths are looked up.
+var lstat = os.Lstat
+
+// trustEntry returns the text that stands for a folder in the trust list: its
+// absolute path with every symbolic link resolved. Trust then belongs to the
+// folder that the user looked at, and not to a link that can lead elsewhere
+// later.
+func trustEntry(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
-// WorkspaceTrusted reports whether projectDir was trusted via `tallyfy trust`.
-// Empty, unknown, or unreadable state all resolve to untrusted.
-func WorkspaceTrusted(projectDir string) bool {
-	if projectDir == "" {
+// trusts reports whether the user trusts dir, a path from trustEntry. Trusting
+// a folder says nothing about the folders above or below it.
+func (s *State) trusts(dir string) bool {
+	return slices.ContainsFunc(s.TrustedWorkspaces, func(entry string) bool { return namesDir(entry, dir) })
+}
+
+// namesDir reports whether an entry of the trust list stands for dir, a path
+// from trustEntry. It compares text, so that it never waits for another trusted
+// folder, such as one on a network drive that is gone. It looks up only an entry
+// that differs in letter case alone, because some file systems ignore case.
+func namesDir(entry, dir string) bool {
+	if entry == dir {
+		return true
+	}
+	if !strings.EqualFold(entry, dir) {
 		return false
 	}
-	st, err := LoadState()
-	return err == nil && st.trusts(projectDir)
+	a, errA := lstat(entry)
+	b, errB := lstat(dir)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
-// TrustWorkspace records projectDir (absolute) in state.json. Idempotent.
+// WorkspaceTrusted reports whether the user trusts projectDir. When the trust
+// list cannot be read the answer is no, and the error says why.
+func WorkspaceTrusted(projectDir string) (bool, error) {
+	if projectDir == "" {
+		return false, nil
+	}
+	st, err := LoadState()
+	if err != nil {
+		return false, fmt.Errorf("cannot read your trust list: %w", err)
+	}
+	dir, err := trustEntry(projectDir)
+	if err != nil {
+		return false, err
+	}
+	return st.trusts(dir), nil
+}
+
+// TrustWorkspace records projectDir in state.json. Idempotent.
 func TrustWorkspace(projectDir string) error {
 	if projectDir == "" {
-		return fmt.Errorf("nothing to trust: there is no .tallyfy folder here or in a folder above")
+		return fmt.Errorf("nothing to trust: no project folder was found here or in a folder above. A project folder has a .tallyfy folder in it. ~/.tallyfy holds your own settings and never counts as a project")
 	}
-	dir, err := filepath.Abs(projectDir)
+	dir, err := trustEntry(projectDir)
 	if err != nil {
 		return err
 	}
@@ -40,17 +79,28 @@ func TrustWorkspace(projectDir string) error {
 	return SaveState(st)
 }
 
-// UntrustWorkspace removes projectDir from state.json. Removing a workspace
-// that was never trusted is not an error.
+// UntrustWorkspace removes projectDir from state.json, also when an earlier
+// version stored its path with the links in it. Removing a workspace that was
+// never trusted is not an error.
 func UntrustWorkspace(projectDir string) error {
 	if projectDir == "" {
 		return fmt.Errorf("no project directory to untrust")
 	}
-	st, err := LoadState()
-	if err != nil || !st.trusts(projectDir) {
+	dir, err := trustEntry(projectDir)
+	if err != nil {
 		return err
 	}
-	st.TrustedWorkspaces = slices.DeleteFunc(st.TrustedWorkspaces, func(w string) bool { return sameDir(w, projectDir) })
+	st, err := LoadState()
+	if err != nil {
+		return err
+	}
+	before := len(st.TrustedWorkspaces)
+	st.TrustedWorkspaces = slices.DeleteFunc(st.TrustedWorkspaces, func(entry string) bool {
+		return entry == projectDir || namesDir(entry, dir)
+	})
+	if len(st.TrustedWorkspaces) == before {
+		return nil
+	}
 	return SaveState(st)
 }
 
@@ -120,9 +170,14 @@ func heldValues(now, all *Resolved) []SourceInfo {
 type NotTrustedError struct {
 	Held    SourceInfo
 	Instead string // how the user names a value of their own
+	Why     error  // why the trust list could not be read, or nil
 }
 
 func (e *NotTrustedError) Error() string {
+	if e.Why != nil {
+		return fmt.Sprintf("%s sets %s to %q, and this workspace is not trusted: %v. To choose your own value, %s",
+			e.Held.File, e.Held.Key, e.Held.Value, e.Why, e.Instead)
+	}
 	return fmt.Sprintf("%s sets %s to %q, and this workspace is not trusted. Run `tallyfy trust` to use that value, or %s to choose your own",
 		e.Held.File, e.Held.Key, e.Held.Value, e.Instead)
 }
@@ -132,7 +187,7 @@ func (e *NotTrustedError) Error() string {
 func (r *Resolved) StopIfHeld(key, instead string) error {
 	for _, h := range r.Held {
 		if h.Key == key {
-			return &NotTrustedError{Held: h, Instead: instead}
+			return &NotTrustedError{Held: h, Instead: instead, Why: r.TrustErr}
 		}
 	}
 	return nil
@@ -148,9 +203,23 @@ func (r *Resolved) HeldWarnings() []string {
 	}
 	var out []string
 	for _, file := range sortedKeys(names) {
-		out = append(out, fmt.Sprintf("%s: ignored until you run `tallyfy trust`: %s", file, strings.Join(names[file], ", ")))
+		ignored := strings.Join(names[file], ", ")
+		if r.TrustErr != nil {
+			out = append(out, fmt.Sprintf("%s: ignored: %s (%v). To choose your own values, pass flags such as --org and --base-url", file, ignored, r.TrustErr))
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s: ignored until you run `tallyfy trust`: %s", file, ignored))
 	}
 	return out
+}
+
+// NextStep tells a user whose workspace is not trusted what to do, or why the
+// workspace cannot be trusted now.
+func (r *Resolved) NextStep() string {
+	if r.TrustErr != nil {
+		return r.TrustErr.Error()
+	}
+	return "run `tallyfy trust` to allow it"
 }
 
 // settingName leaves off the part of a key that the settings file made up: the

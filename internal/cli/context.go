@@ -238,7 +238,7 @@ func (c *Context) FirePost(event string, payload hooks.Payload, tokenResource, t
 func (c *Context) hookOptions(tok permissions.Token) hooks.Options {
 	return hooks.Options{
 		Env:              c.Cfg.Env,
-		WorkspaceTrusted: config.WorkspaceTrusted(c.Cfg.ProjectDir),
+		WorkspaceTrusted: c.Cfg.Trusted,
 		MatchToken: func(matcher string) (bool, error) {
 			return permissions.MatchesMatcher(matcher, tok, c.Org)
 		},

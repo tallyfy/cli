@@ -5,7 +5,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/mcpconfig"
 )
 
@@ -159,8 +158,8 @@ one of your configured MCP servers. The servers come from the project's
 			if !ok {
 				return &UsageError{Msg: "no MCP server named " + name + " (run `tallyfy mcp list`)"}
 			}
-			if dir := ctx.Cfg.ProjectDir; dir != "" && !config.WorkspaceTrusted(dir) {
-				return &UsageError{Msg: mcpconfig.Path(dir) + " comes from a workspace that is not trusted; run `tallyfy trust` to allow it"}
+			if dir := ctx.Cfg.ProjectDir; dir != "" && !ctx.Cfg.Trusted {
+				return &UsageError{Msg: mcpconfig.Path(dir) + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
 			}
 			snippet, err := mcpconfig.Snippet(client, name, server)
 			if err != nil {

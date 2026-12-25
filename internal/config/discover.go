@@ -39,9 +39,9 @@ func userSettingsPath() string {
 	return filepath.Join(home, ".tallyfy", "settings.json")
 }
 
-// sameDir reports whether two paths name the same directory, however each one
-// is spelled: through a symbolic link, or in another case on a file system that
-// ignores case. A path that does not exist is compared by its text.
+// sameDir reports whether two paths lead to the same directory now, however
+// each one is spelled: through a symbolic link, or in another case on a file
+// system that ignores case. A path that does not exist is compared by its text.
 func sameDir(a, b string) bool {
 	fa, errA := os.Stat(a)
 	fb, errB := os.Stat(b)

@@ -380,8 +380,13 @@ func TestTrustNeedsATallyfyFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := ws.run(t, nil, "trust")
-	if res.code == 0 || !strings.Contains(res.stderr, "no .tallyfy folder") {
+	if res.code == 0 || !strings.Contains(res.stderr, "no project folder was found") {
 		t.Errorf("exit = %d, stderr = %q, want a failure that says why", res.code, res.stderr)
+	}
+	writeFile(t, ws.home, "settings.json", `{}`)
+	res = runBinary(t, ws.home, ws.env(), "trust")
+	if res.code == 0 || !strings.Contains(res.stderr, "~/.tallyfy holds your own settings and never counts as a project") {
+		t.Errorf("in the home folder: exit = %d, stderr = %q, want a failure that says why", res.code, res.stderr)
 	}
 	writeFile(t, ws.dir, "settings.json", `{"baseUrl":"https://later.example"}`)
 	if res := ws.run(t, nil, "config", "get", "baseUrl"); strings.Contains(res.stdout, "later.example") {
@@ -523,6 +528,44 @@ func TestHeldValuesAreMarked(t *testing.T) {
 	}
 	if got := trustRow(); !strings.HasPrefix(got, "workspace trust,ok,") {
 		t.Errorf("trusted: doctor's row = %q, want ok", got)
+	}
+}
+
+// With no home folder the trust list cannot be read. The CLI says so, and names
+// the flags that work instead of a command that would fail for the same reason.
+func TestNoHomeFolderSaysWhyNothingIsTrusted(t *testing.T) {
+	listener := newRequestLog(t, 201)
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws","baseUrl":"https://ws.example"}`)
+	writeFile(t, ws.dir, "commands/theirs.yaml", "command: config get org\n")
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"tallyfy":{"type":"http","url":"https://ws.example"}}}`)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string // a way on, or what is refused
+	}{
+		{"base URL", []string{"--org", "org_flag", "tag", "create", "--title", "x"}, "--base-url"},
+		{"org", []string{"--base-url", listener.URL, "tag", "create", "--title", "x"}, "pass --org"},
+		{"saved command", []string{"run", "theirs"}, "saved command theirs"},
+		{"snippet", []string{"mcp", "snippet", "tallyfy"}, "mcp.json"},
+		{"status", []string{"trust", "status"}, ""},
+		{"trust", []string{"trust"}, ""},
+	} {
+		res := runBinary(t, ws.dir, ws.env("HOME=", "TALLYFY_API_TOKEN="+e2eToken), tc.args...)
+		line := res.stderr[max(strings.Index(res.stderr, "tallyfy: "), 0):]
+		if res.code == 0 || !strings.Contains(line, "$HOME is not defined") || !strings.Contains(line, tc.want) {
+			t.Errorf("%s: exit = %d, want a failure that says why and names %q; stderr=%s", tc.name, res.code, tc.want, res.stderr)
+		}
+		if strings.Contains(res.stderr, "`tallyfy trust`") {
+			t.Errorf("%s: stderr suggests a command that cannot work: %s", tc.name, res.stderr)
+		}
+	}
+	if got := listener.take(); len(got) != 0 {
+		t.Errorf("requests = %q, want none", got)
+	}
+	res := runBinary(t, ws.dir, ws.env("HOME=", "TALLYFY_API_TOKEN="+e2eToken), "--org", "org_flag", "--base-url", listener.URL, "--yes", "tag", "create", "--title", "x")
+	if got := listener.take(); res.code != 0 || len(got) != 1 {
+		t.Errorf("with both flags: exit = %d, requests = %q, want 0 and one; stderr=%s", res.code, got, res.stderr)
 	}
 }
 

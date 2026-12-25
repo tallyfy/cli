@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/saved"
 )
 
@@ -37,7 +36,7 @@ project's one runs in a trusted project, and your own runs in any other.`,
 				if err != nil {
 					return err
 				}
-				trusted := config.WorkspaceTrusted(ctx.Cfg.ProjectDir)
+				trusted := ctx.Cfg.Trusted
 				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir, trusted)
 				if err != nil {
 					return err
@@ -56,10 +55,10 @@ project's one runs in a trusted project, and your own runs in any other.`,
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
 				}
 				if !trusted && sc.Hides != "" {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs. Run `tallyfy trust` to allow it\n", sc.Hides, name)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", sc.Hides, name, ctx.Cfg.NextStep())
 				}
 				if !trusted && sc.Source == "project" {
-					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; run `tallyfy trust` to allow it"}
+					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
 				}
 				expanded, err := saved.Expand(*sc, params)
 				if err != nil {

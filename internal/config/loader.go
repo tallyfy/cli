@@ -37,11 +37,12 @@ func Load(o Overrides) (*Resolved, error) {
 	if err != nil {
 		return nil, err
 	}
-	trusted := WorkspaceTrusted(projectDir)
+	trusted, trustErr := WorkspaceTrusted(projectDir)
 	r, err := merge(layers, trusted)
 	if err != nil {
 		return nil, err
 	}
+	r.ProjectDir, r.Trusted, r.TrustErr = projectDir, trusted, trustErr
 	if !trusted {
 		// What waits for trust is what trusting the workspace would change.
 		all, err := merge(layers, true)
@@ -51,7 +52,6 @@ func Load(o Overrides) (*Resolved, error) {
 		r.Held = heldValues(r, all)
 		warnings = append(warnings, r.HeldWarnings()...)
 	}
-	r.ProjectDir = projectDir
 	r.Warnings = append(warnings, r.Warnings...)
 	return r, nil
 }

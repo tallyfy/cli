@@ -82,7 +82,10 @@ func trustStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			trusted := config.WorkspaceTrusted(dir)
+			trusted, err := config.WorkspaceTrusted(dir)
+			if err != nil {
+				return err
+			}
 			status := "untrusted"
 			if trusted {
 				status = "trusted"

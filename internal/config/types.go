@@ -186,8 +186,12 @@ type Resolved struct {
 	// unreadable files). Printed to stderr by the CLI once per invocation.
 	Warnings []string
 	// ProjectDir is the directory containing the discovered .tallyfy project
-	// config ("" when none). Used for workspace trust decisions.
+	// config ("" when none).
 	ProjectDir string
+	// Trusted reports whether the user trusts ProjectDir. When the trust list
+	// cannot be read it is false, and TrustErr says why.
+	Trusted  bool
+	TrustErr error
 }
 
 // Overrides carries per-invocation values from CLI flags (ScopeFlags) plus
