@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/saved"
 )
 
@@ -20,7 +21,10 @@ func init() {
   tallyfy run onboard --param name="Jo Lee" --param manager=jo@example.com
 
 Each saved command names a tallyfy subcommand line with {{param}} placeholders;
---param values fill them in before the command runs in-process.`,
+--param values fill them in before the command runs in-process.
+
+A command saved in the project runs only after ` + "`tallyfy trust`" + `. Commands in
+your own ~/.tallyfy/commands always run.`,
 			Args: cobra.ArbitraryArgs,
 			// DisableFlagParsing keeps --param and target flags out of this
 			// command's own flag set; we parse --param manually and hand the rest
@@ -47,6 +51,9 @@ Each saved command names a tallyfy subcommand line with {{param}} placeholders;
 				sc, ok := saved.Find(cmds, name)
 				if !ok {
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
+				}
+				if sc.Source == "project" && !config.WorkspaceTrusted(ctx.Cfg.ProjectDir) {
+					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; run `tallyfy trust` to allow it"}
 				}
 				expanded, err := saved.Expand(*sc, params)
 				if err != nil {

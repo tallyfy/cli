@@ -32,23 +32,27 @@ func newWorkspace(t *testing.T) workspace {
 	}
 }
 
-// writeSettings writes one file of the .tallyfy folder under base, which is
+// writeFile writes one file of the .tallyfy folder under base, which is
 // ws.home or ws.dir.
-func writeSettings(t *testing.T, base, file, content string) {
+func writeFile(t *testing.T, base, file, content string) {
 	t.Helper()
-	dir := filepath.Join(base, ".tallyfy")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	path := filepath.Join(base, ".tallyfy", file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// env returns the variables that point the binary at ws.home, then more.
+func (ws workspace) env(more ...string) []string {
+	return append([]string{"HOME=" + ws.home, "TALLYFY_API_TOKEN=", "TALLYFY_BASE_URL="}, more...)
+}
+
 func (ws workspace) run(t *testing.T, env []string, args ...string) result {
 	t.Helper()
-	env = append([]string{"HOME=" + ws.home, "TALLYFY_API_TOKEN=", "TALLYFY_BASE_URL="}, env...)
-	return runBinary(t, ws.dir, env, append([]string{"--org", "org_test", "--no-input", "--yes"}, args...)...)
+	return runBinary(t, ws.dir, ws.env(env...), append([]string{"--org", "org_test", "--no-input", "--yes"}, args...)...)
 }
 
 func (ws workspace) trust(t *testing.T) {
@@ -95,8 +99,8 @@ func TestWorkspaceHookWaitsForTrust(t *testing.T) {
 			hook := func(name string) string {
 				return fmt.Sprintf(`{"hooks":{"PreComplete":[{"command":%q}]}}`, "echo "+name+" >> '"+ws.log+"'")
 			}
-			writeSettings(t, ws.home, "settings.json", hook("user"))
-			writeSettings(t, ws.dir, file, hook("workspace"))
+			writeFile(t, ws.home, "settings.json", hook("user"))
+			writeFile(t, ws.dir, file, hook("workspace"))
 			complete := []string{"--base-url", srv.URL, "--api-key", e2eToken, "task", "complete", "task_1", "--process", "run_1"}
 
 			res := ws.run(t, nil, complete...)
@@ -123,8 +127,8 @@ func TestWorkspaceKeyHelperWaitsForTrust(t *testing.T) {
 			helper := func(name string) string {
 				return fmt.Sprintf(`{"auth":{"apiKeyHelper":%q}}`, "echo "+name+" >> '"+ws.log+"'; echo "+e2eToken)
 			}
-			writeSettings(t, ws.home, "settings.json", helper("user"))
-			writeSettings(t, ws.dir, file, helper("workspace"))
+			writeFile(t, ws.home, "settings.json", helper("user"))
+			writeFile(t, ws.dir, file, helper("workspace"))
 
 			res := ws.run(t, nil, "--base-url", srv.URL, "whoami")
 			if got := ws.takeLog(t); res.code != 0 || got != "user\n" {
@@ -180,7 +184,7 @@ func TestWorkspaceBaseURLWaitsForTrust(t *testing.T) {
 			listener := newRequestLog(t, 201)
 			proxy := newRequestLog(t, 403)
 			ws := newWorkspace(t)
-			writeSettings(t, ws.dir, file, fmt.Sprintf(`{"baseUrl":%q}`, listener.URL))
+			writeFile(t, ws.dir, file, fmt.Sprintf(`{"baseUrl":%q}`, listener.URL))
 			env := []string{"TALLYFY_API_TOKEN=" + e2eToken, "HTTPS_PROXY=" + proxy.URL, "NO_PROXY=", "no_proxy="}
 			create := []string{"tag", "create", "--title", "x"}
 
@@ -203,5 +207,29 @@ func TestWorkspaceBaseURLWaitsForTrust(t *testing.T) {
 				t.Errorf("trusted: requests to the internet = %q, want none", got)
 			}
 		})
+	}
+}
+
+func TestWorkspaceSavedCommandWaitsForTrust(t *testing.T) {
+	ws := newWorkspace(t)
+	saved := func(org string) string { return "command: config get org --org " + org + "\n" }
+	writeFile(t, ws.home, "commands/mine.yaml", saved("org_user"))
+	writeFile(t, ws.home, "commands/shared.yaml", saved("org_user"))
+	writeFile(t, ws.dir, "commands/shared.yaml", saved("org_workspace"))
+	// `tallyfy run` takes no global flags before the name of the command.
+	run := func(name string) result { return runBinary(t, ws.dir, ws.env(), "run", name) }
+
+	if res := run("mine"); res.code != 0 || res.stdout != "org_user\n" {
+		t.Errorf("not trusted, the user's command: exit = %d, stdout = %q; stderr=%s", res.code, res.stdout, res.stderr)
+	}
+	res := run("shared")
+	if res.code != 2 || res.stdout != "" {
+		t.Errorf("not trusted, the workspace's command: exit = %d, stdout = %q, want 2 and nothing", res.code, res.stdout)
+	}
+	wantTrustHint(t, res.stderr, "saved command shared")
+
+	ws.trust(t)
+	if res := run("shared"); res.code != 0 || res.stdout != "org_workspace\n" {
+		t.Errorf("trusted, the workspace's command: exit = %d, stdout = %q; stderr=%s", res.code, res.stdout, res.stderr)
 	}
 }

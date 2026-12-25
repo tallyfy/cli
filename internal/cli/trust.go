@@ -29,6 +29,9 @@ This holds for .tallyfy/settings.json and .tallyfy/settings.local.json. When
 the CLI ignores one of them, it says so on stderr. The same settings always
 apply from your own ~/.tallyfy/settings.json and from managed settings.
 
+Commands saved in .tallyfy/commands also wait for trust. Until then,
+"tallyfy run <name>" refuses to run them.
+
 Look at the .tallyfy folder before you trust it. The workspace stays trusted
 when its files change later.
 

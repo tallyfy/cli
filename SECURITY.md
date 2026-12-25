@@ -39,6 +39,8 @@ A project's `.tallyfy/` folder can come from someone else, for example with a re
 
 This holds for `.tallyfy/settings.json` and `.tallyfy/settings.local.json`. When the CLI ignores one of them, it says so on stderr. The same settings always apply from your user settings (`~/.tallyfy/settings.json`) and from managed settings. So do the `--base-url` flag and the `TALLYFY_BASE_URL` environment variable. The other project settings, such as `org`, `output` and `permissions`, apply without trust.
 
+Commands saved in the project's `.tallyfy/commands/` also wait. Until you trust the workspace, `tallyfy run <name>` refuses to run them and says so. Commands in your own `~/.tallyfy/commands/` always run.
+
 Trust belongs to the folder. The workspace stays trusted when its files change later, so look at the `.tallyfy/` folder after you pull a change to it. `tallyfy trust remove` takes the trust away.
 
 HTTP hooks must additionally pass a configured host allowlist, which is re-checked on every redirect hop.
