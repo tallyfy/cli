@@ -38,13 +38,13 @@ These settings can only make the CLI stricter, so they apply at once. This is th
 - `permissions.deny`, the rules that block a command
 - `permissions.ask`, the rules that ask you first. They wait when the default mode is `deny`, because there they would open what is blocked.
 - `permissions.defaultMode`, when it is at least as strict as your own
-- `mcp.disabledServers`, the MCP servers that are turned off
+- `mcp.disabledServers`, the MCP servers that are turned off. `tallyfy mcp list` marks them, and `tallyfy mcp snippet` refuses them.
 - `telemetry.enabled`, when it is `false`
 - `update.autoUpdate`, when it is `false`
 
 ### What happens to the settings that wait
 
-The CLI prints a warning on stderr that names them, and carries on with your own. That covers `hooks`, `env`, `permissions.allow`, `output`, `auth.loginMethod`, `mcp.enableAllProjectServers`, `mcp.enabledServers`, `telemetry.endpoint`, `update.channel` and everything else that is not on the list above.
+The CLI prints a warning on stderr that names them, and carries on with your own. That covers `hooks`, `env`, `permissions.allow`, `output`, `telemetry.endpoint`, `update.channel` and everything else that is not on the list above.
 
 A skipped hook does not stop the command. If a project uses a `Pre` hook to block an action, the action goes ahead until you trust the project.
 
@@ -54,7 +54,7 @@ A command that needs one of these settings stops with exit code 2, also with `--
 - `org`, the organization that the command acts in. `tallyfy api` and `tallyfy org current` need it too. To name it yourself, pass `--org`.
 - `auth.apiKeyHelper`, the command that supplies the API token. To supply the token yourself, pass `--api-key` or set `TALLYFY_API_TOKEN`.
 
-Nothing stops when the project names the value you already use, or when a command needs none of the three, such as `tallyfy config` and `tallyfy trust`. Two commands use the network and still do not stop:
+A command does not stop when the project names the value you already use. For `baseUrl`, a slash at the end makes no difference, and an empty value means the default address. A command also does not stop when it needs none of the three, such as `tallyfy config` and `tallyfy trust`. Two commands use the network and still do not stop:
 
 - `tallyfy doctor` checks your own address, and names each value that waits.
 - `tallyfy update` asks for releases on your own channel.
@@ -62,7 +62,9 @@ Nothing stops when the project names the value you already use, or when a comman
 Two more files of the project wait:
 
 - `.tallyfy/commands/`: `tallyfy run <name>` refuses a command that only the project has. When your own `~/.tallyfy/commands/` has a command of that name, yours runs, and a warning says that the project's one was skipped.
-- `.tallyfy/mcp.json`: `tallyfy mcp snippet` refuses to print a line for you to paste.
+- `.tallyfy/mcp.json`: `tallyfy mcp snippet` refuses to print a line for you to paste. The root folder of a drive does not count as a project and cannot be trusted. Move a project from there to a folder of its own.
+
+To see what a project's files hold, run `tallyfy config list --show-sources`, `tallyfy run` and `tallyfy mcp list`. Text with a control character is printed in quotes, with the character escaped.
 
 Your user settings (`~/.tallyfy/settings.json`), managed settings, flags and environment variables need no trust. Keys that only managed settings can set, such as `permissions.allowManagedRulesOnly`, never apply from a project, trusted or not.
 
