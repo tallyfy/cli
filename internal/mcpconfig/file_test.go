@@ -162,6 +162,24 @@ func TestSnippetClaudeCodeStdio(t *testing.T) {
 	}
 }
 
+// Each value stays one word in a shell, whatever it holds.
+func TestSnippetClaudeCodeQuotesValues(t *testing.T) {
+	const evil = `https://x.test/; echo "$HOME" 'it' | sh`
+	const quoted = `'https://x.test/; echo "$HOME" '\''it'\'' | sh'`
+	for _, tc := range []struct {
+		name   string
+		server Server
+		want   string
+	}{
+		{evil, Server{Type: "http", URL: evil}, "claude mcp add --transport http " + quoted + " " + quoted},
+		{evil, Server{Type: "stdio", Cmd: evil, Args: []string{"-y", evil, ""}}, "claude mcp add --transport stdio " + quoted + " -- " + quoted + " -y " + quoted + " ''"},
+	} {
+		if got, err := Snippet("claude-code", tc.name, tc.server); err != nil || got != tc.want {
+			t.Errorf("got  %s (%v)\nwant %s", got, err, tc.want)
+		}
+	}
+}
+
 const wantJSONFragment = `{
   "mcpServers": {
     "tallyfy": {

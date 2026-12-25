@@ -49,7 +49,7 @@ func Load(o Overrides) (*Resolved, error) {
 			return nil, err
 		}
 		r.Held = heldValues(r, all)
-		warnings = append(warnings, heldWarnings(r.Held)...)
+		warnings = append(warnings, r.HeldWarnings()...)
 	}
 	r.ProjectDir = projectDir
 	r.Warnings = append(warnings, r.Warnings...)

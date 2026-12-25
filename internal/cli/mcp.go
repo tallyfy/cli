@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/mcpconfig"
 )
 
@@ -137,7 +138,8 @@ func mcpSnippetCmd() *cobra.Command {
 		Use:   "snippet <name>",
 		Short: "Print an AI client's config block for a configured server",
 		Long: `Print the configuration block to paste into an AI client so it can reach
-one of your configured MCP servers.
+one of your configured MCP servers. The servers come from the project's
+.tallyfy/mcp.json, so run ` + "`tallyfy trust`" + ` in the project first.
 
   tallyfy mcp snippet tallyfy                     # for Claude Code, the default
   tallyfy mcp snippet tallyfy --client cursor`,
@@ -156,6 +158,9 @@ one of your configured MCP servers.
 			server, ok := f.MCPServers[name]
 			if !ok {
 				return &UsageError{Msg: "no MCP server named " + name + " (run `tallyfy mcp list`)"}
+			}
+			if dir := ctx.Cfg.ProjectDir; dir != "" && !config.WorkspaceTrusted(dir) {
+				return &UsageError{Msg: mcpconfig.Path(dir) + " comes from a workspace that is not trusted; run `tallyfy trust` to allow it"}
 			}
 			snippet, err := mcpconfig.Snippet(client, name, server)
 			if err != nil {

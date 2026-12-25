@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -105,7 +106,8 @@ func Remove(f *File, name string) bool {
 
 // Snippet renders a ready-to-paste registration for a given MCP client:
 //
-//   - "claude-code": a `claude mcp add` one-liner
+//   - "claude-code": a `claude mcp add` one-liner, with every value quoted for
+//     a POSIX shell
 //   - "claude-desktop", "cursor": a pretty {"mcpServers": {...}} JSON fragment
 //
 // Unknown clients are an error listing the supported ones.
@@ -113,10 +115,13 @@ func Snippet(client string, name string, s Server) (string, error) {
 	switch client {
 	case "claude-code":
 		if s.Type == "stdio" {
-			parts := append([]string{"claude", "mcp", "add", "--transport", "stdio", name, "--", s.Cmd}, s.Args...)
+			parts := []string{"claude mcp add --transport stdio", shellQuote(name), "--", shellQuote(s.Cmd)}
+			for _, arg := range s.Args {
+				parts = append(parts, shellQuote(arg))
+			}
 			return strings.Join(parts, " "), nil
 		}
-		return fmt.Sprintf("claude mcp add --transport http %s %s", name, s.URL), nil
+		return fmt.Sprintf("claude mcp add --transport http %s %s", shellQuote(name), shellQuote(s.URL)), nil
 	case "claude-desktop", "cursor":
 		fragment := File{MCPServers: map[string]Server{name: s}}
 		data, err := json.MarshalIndent(fragment, "", "  ")
@@ -127,4 +132,15 @@ func Snippet(client string, name string, s Server) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported MCP client %q (supported: %s)", client, strings.Join(SupportedClients, ", "))
 	}
+}
+
+// plainWord matches a word that means only itself in a shell.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@+:,./-]+$`)
+
+// shellQuote returns s as one word for a POSIX shell.
+func shellQuote(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

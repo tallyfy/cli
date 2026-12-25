@@ -23,6 +23,7 @@ type EffectiveEntry struct {
 	Value string
 	Scope Scope
 	File  string
+	Held  bool // the value waits for `tallyfy trust` and is not in use
 }
 
 // Get returns the resolved value for a dotted settings key. List values
@@ -112,12 +113,16 @@ func renderJSON(v any) string {
 // ListEffective returns the ordered (key, value, scope) rows for
 // `tallyfy config list --show-sources`: one row per resolved scalar key (its
 // winning scope) and one row per merged list element (its contributing
-// scope), sorted by key.
+// scope), sorted by key. A value that waits for trust has a row of its own.
 func ListEffective(r *Resolved) []EffectiveEntry {
-	out := make([]EffectiveEntry, 0, len(r.Sources))
+	out := make([]EffectiveEntry, 0, len(r.Sources)+len(r.Held))
 	for _, si := range r.Sources {
-		out = append(out, EffectiveEntry(si))
+		out = append(out, EffectiveEntry{Key: si.Key, Value: si.Value, Scope: si.Scope, File: si.File})
 	}
+	for _, si := range r.Held {
+		out = append(out, EffectiveEntry{Key: si.Key, Value: si.Value, Scope: si.Scope, File: si.File, Held: true})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 

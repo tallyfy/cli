@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/config"
@@ -39,6 +42,11 @@ func configGetCmd() *cobra.Command {
 				return &UsageError{Msg: "unknown setting " + key + " (run `tallyfy config list`)"}
 			}
 			ctx.Printf("%s\n", val)
+			for _, h := range ctx.Cfg.Held {
+				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for `tallyfy trust`: %q in %s\n", h.Key+"="+h.Value, h.File)
+				}
+			}
 			return nil
 		},
 	}
@@ -85,25 +93,31 @@ func configListCmd() *cobra.Command {
 			}
 			withSources, _ := cmd.Flags().GetBool("show-sources")
 			entries := config.ListEffective(ctx.Cfg)
+			status := func(e config.EffectiveEntry) string {
+				if e.Held {
+					return "waits for trust"
+				}
+				return ""
+			}
 
 			if withSources {
-				cols := []string{"KEY", "VALUE", "SCOPE", "FILE"}
+				cols := []string{"KEY", "VALUE", "SCOPE", "FILE", "STATUS"}
 				rows := make([][]string, 0, len(entries))
 				items := make([]any, 0, len(entries))
 				for _, e := range entries {
-					rows = append(rows, []string{e.Key, e.Value, e.Scope.String(), e.File})
+					rows = append(rows, []string{e.Key, e.Value, e.Scope.String(), e.File, status(e)})
 					items = append(items, map[string]string{
-						"key": e.Key, "value": e.Value, "scope": e.Scope.String(), "file": e.File,
+						"key": e.Key, "value": e.Value, "scope": e.Scope.String(), "file": e.File, "status": status(e),
 					})
 				}
 				return ctx.RenderList(cols, rows, items)
 			}
-			cols := []string{"KEY", "VALUE"}
+			cols := []string{"KEY", "VALUE", "STATUS"}
 			rows := make([][]string, 0, len(entries))
 			items := make([]any, 0, len(entries))
 			for _, e := range entries {
-				rows = append(rows, []string{e.Key, e.Value})
-				items = append(items, map[string]string{"key": e.Key, "value": e.Value})
+				rows = append(rows, []string{e.Key, e.Value, status(e)})
+				items = append(items, map[string]string{"key": e.Key, "value": e.Value, "status": status(e)})
 			}
 			return ctx.RenderList(cols, rows, items)
 		},

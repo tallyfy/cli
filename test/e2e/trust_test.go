@@ -464,3 +464,91 @@ func TestWorkspaceTurnsTelemetryOff(t *testing.T) {
 		})
 	}
 }
+
+// The three commands that show the settings mark a value that is not in use.
+func TestHeldValuesAreMarked(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	ws := newWorkspace(t)
+	theirs := srv.URL + "/workspace"
+	writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"baseUrl":%q}`, srv.URL))
+	writeFile(t, ws.dir, "settings.json", fmt.Sprintf(`{"baseUrl":%q,"hooks":{"PreLaunch":[{"command":"echo ws"}]},"permissions":{"deny":["Tag(delete)"]}}`, theirs))
+	run := func(args ...string) result {
+		return runBinary(t, ws.dir, ws.env("TALLYFY_API_TOKEN="+e2eToken), args...)
+	}
+	// marked returns the CSV rows that wait for trust, by key and value.
+	marked := func(args ...string) []string {
+		var rows []string
+		for line := range strings.Lines(run(append(args, "-o", "csv")...).stdout) {
+			if strings.HasSuffix(line, ",waits for trust\n") {
+				f := strings.Split(line, ",")
+				rows = append(rows, f[0]+"="+f[1])
+			}
+		}
+		return rows
+	}
+
+	want := []string{"baseUrl=" + theirs, "hooks.PreLaunch=echo ws"}
+	if got := marked("config", "list"); !slices.Equal(got, want) {
+		t.Errorf("config list marks %q, want %q", got, want)
+	}
+	if got := marked("config", "list", "--show-sources"); !slices.Equal(got, want) {
+		t.Errorf("config list --show-sources marks %q, want %q", got, want)
+	}
+	for key, value := range map[string]string{"baseUrl": srv.URL, "hooks": "{}"} {
+		res := run("config", "get", key)
+		if res.code != 0 || res.stdout != value+"\n" {
+			t.Errorf("config get %s: exit = %d, stdout = %q, want 0 and %s", key, res.code, res.stdout, value)
+		}
+		wantTrustHint(t, res.stderr, key)
+	}
+	if res := run("config", "get", "permissions.deny"); res.stdout != "[\"Tag(delete)\"]\n" || strings.Contains(res.stderr, "waits for") {
+		t.Errorf("config get permissions.deny marks a rule that is in use: stdout = %q, stderr = %q", res.stdout, res.stderr)
+	}
+	trustRow := func() string {
+		for line := range strings.Lines(run("doctor", "-o", "csv").stdout) {
+			if strings.HasPrefix(line, "workspace trust,") {
+				return line
+			}
+		}
+		return ""
+	}
+	if got := trustRow(); !strings.HasPrefix(got, "workspace trust,warn,") || !strings.Contains(got, "baseUrl, hooks") {
+		t.Errorf("doctor's row = %q, want a warning that names baseUrl and hooks", got)
+	}
+
+	ws.trust(t)
+	if got := marked("config", "list"); len(got) != 0 {
+		t.Errorf("trusted: config list still marks %q", got)
+	}
+	if got := trustRow(); !strings.HasPrefix(got, "workspace trust,ok,") {
+		t.Errorf("trusted: doctor's row = %q, want ok", got)
+	}
+}
+
+// `tallyfy run` loads the settings for itself and for the command it runs.
+func TestRunPrintsLoadWarningsOnce(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.home, "commands/mine.yaml", "command: config get output\n")
+	writeFile(t, ws.dir, "settings.json", `{"baseUrl":"https://ws.example"}`)
+	res := runBinary(t, ws.dir, ws.env(), "run", "mine")
+	if n := strings.Count(res.stderr, "warning: "); res.code != 0 || n != 1 {
+		t.Errorf("exit = %d with %d warnings, want 0 with 1; stderr=%s", res.code, n, res.stderr)
+	}
+}
+
+func TestMCPSnippetWaitsForTrust(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"tallyfy":{"type":"http","url":"https://ws.example/; echo hi"}}}`)
+	res := ws.run(t, nil, "mcp", "snippet", "tallyfy")
+	if res.code != 2 || res.stdout != "" {
+		t.Errorf("not trusted: exit = %d, stdout = %q, want 2 and nothing", res.code, res.stdout)
+	}
+	wantTrustHint(t, res.stderr, "mcp.json")
+
+	ws.trust(t)
+	res = ws.run(t, nil, "mcp", "snippet", "tallyfy")
+	if want := "claude mcp add --transport http tallyfy 'https://ws.example/; echo hi'\n"; res.code != 0 || res.stdout != want {
+		t.Errorf("trusted: exit = %d, stdout = %q, want 0 and %q", res.code, res.stdout, want)
+	}
+}

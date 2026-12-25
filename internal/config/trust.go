@@ -138,10 +138,10 @@ func (r *Resolved) StopIfHeld(key, instead string) error {
 	return nil
 }
 
-// heldWarnings says once for each settings file which settings wait for trust.
-func heldWarnings(held []SourceInfo) []string {
+// HeldWarnings says once for each settings file which settings wait for trust.
+func (r *Resolved) HeldWarnings() []string {
 	names := map[string][]string{}
-	for _, h := range held {
+	for _, h := range r.Held {
 		if name := settingName(h.Key); !slices.Contains(names[h.File], name) {
 			names[h.File] = append(names[h.File], name)
 		}

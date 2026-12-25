@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -107,6 +108,13 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	} else {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "none"})
 	}
+
+	// 9. Workspace trust.
+	trust := doctorCheck{"workspace trust", "ok", "nothing waits for `tallyfy trust`"}
+	if held := ctx.Cfg.HeldWarnings(); len(held) > 0 {
+		trust.status, trust.detail = "warn", strings.Join(held, "; ")
+	}
+	checks = append(checks, trust)
 
 	return checks
 }
