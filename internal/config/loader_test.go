@@ -679,6 +679,33 @@ func TestHooksMergeAndScopeStamp(t *testing.T) {
 	}
 }
 
+// A hook that a workspace file and managed settings both list runs once, and
+// it does not wait for workspace trust.
+func TestRepeatedHookKeepsTheScopeThatNeedsNoTrust(t *testing.T) {
+	const hook = `{"hooks":{"PreLaunch":[{"command":"echo same"}]}}`
+	scopeOf := func(t *testing.T, r *Resolved) Scope {
+		t.Helper()
+		if len(r.Hooks["PreLaunch"]) != 1 {
+			t.Fatalf("PreLaunch hooks = %+v, want 1", r.Hooks["PreLaunch"])
+		}
+		return r.Hooks["PreLaunch"][0].Scope
+	}
+
+	e := setupTestEnv(t)
+	e.writeProject(t, hook)
+	e.writeLocal(t, hook)
+	if got := scopeOf(t, mustLoad(t, Overrides{})); got != ScopeProject {
+		t.Errorf("both workspace files: scope = %v, want project", got)
+	}
+	if got := scopeOf(t, mustLoad(t, Overrides{SettingsArg: hook})); got != ScopeFlags {
+		t.Errorf("and --settings: scope = %v, want flags", got)
+	}
+	e.writeManaged(t, "managed-settings.json", hook)
+	if got := scopeOf(t, mustLoad(t, Overrides{})); got != ScopeManaged {
+		t.Errorf("and managed settings: scope = %v, want managed", got)
+	}
+}
+
 func TestProjectDiscovery(t *testing.T) {
 	t.Run("walks up from cwd to nearest .tallyfy", func(t *testing.T) {
 		e := setupTestEnv(t)

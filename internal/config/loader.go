@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -543,8 +544,13 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 
 	for _, ev := range sortedKeys(s.Hooks) {
 		for _, h := range s.Hooks[ev] {
-			if hookExists(r.Hooks[ev], h) {
-				continue // de-dup, first occurrence wins
+			if i := slices.IndexFunc(r.Hooks[ev], h.sameAs); i >= 0 {
+				// De-dup: the first occurrence stays. A repeat from outside the
+				// project folder makes it run without workspace trust.
+				if first := &r.Hooks[ev][i]; first.Scope.FromWorkspace() && !ly.scope.FromWorkspace() {
+					first.Scope = ly.scope
+				}
+				continue
 			}
 			h.Scope = ly.scope
 			r.Hooks[ev] = append(r.Hooks[ev], h)
@@ -667,13 +673,10 @@ func appendStrings(dst *[]string, in []string, key string, ly layer, tr *sourceT
 	}
 }
 
-func hookExists(existing []Hook, h Hook) bool {
-	for _, ex := range existing {
-		if ex.Matcher == h.Matcher && ex.Command == h.Command && ex.Type == h.Type && ex.URL == h.URL {
-			return true
-		}
-	}
-	return false
+// sameAs reports whether two hooks are the same entry, whatever their scopes.
+func (h Hook) sameAs(o Hook) bool {
+	h.Scope, o.Scope = 0, 0
+	return h == o
 }
 
 func hookDesc(h Hook) string {
