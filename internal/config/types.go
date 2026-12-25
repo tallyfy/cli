@@ -51,10 +51,8 @@ func (s Scope) String() string {
 }
 
 // FromWorkspace reports whether the scope is read from the project folder.
-// Its files may have arrived with a cloned repository, so settings that run a
-// command, change where a request goes or loosen the permission rules wait for
-// `tallyfy trust`: hooks, env, auth.apiKeyHelper, baseUrl, telemetry,
-// permissions.allow, permissions.ask and a looser permissions.defaultMode.
+// Its files may have arrived with a cloned repository, so until `tallyfy trust`
+// they can only make the CLI stricter. Settings.withoutTrust has the list.
 func (s Scope) FromWorkspace() bool {
 	return s == ScopeProject || s == ScopeLocal
 }
@@ -81,8 +79,8 @@ type Settings struct {
 }
 
 // PermissionsBlock holds Resource(verb) rule lists. Allow/Ask/Deny MERGE
-// across scopes; DefaultMode and AllowManagedRulesOnly are scalars. From an
-// untrusted workspace only Deny and a stricter DefaultMode apply.
+// across scopes; DefaultMode and AllowManagedRulesOnly are scalars. An
+// untrusted workspace can only tighten them.
 type PermissionsBlock struct {
 	DefaultMode           *string  `json:"defaultMode,omitempty"` // "allow" | "ask" | "deny"
 	Allow                 []string `json:"allow,omitempty"`
@@ -181,6 +179,9 @@ type Resolved struct {
 
 	// Sources lists provenance for every resolved key (for --show-sources).
 	Sources []SourceInfo
+	// Held lists the values of an untrusted workspace that trusting it would
+	// bring into force. None of them is in the fields above.
+	Held []SourceInfo
 	// Warnings collected during load (invalid managed entries, ignored keys,
 	// unreadable files). Printed to stderr by the CLI once per invocation.
 	Warnings []string

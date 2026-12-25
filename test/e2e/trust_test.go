@@ -249,6 +249,7 @@ func TestWorkspacePermissionsWaitForTrust(t *testing.T) {
 		{"allow rule over the user's ask rule", `"ask":["Task(complete)"]`, `"allow":["Task(complete)"]`, false, "permissions.allow", 4, 0},
 		{"looser default mode", `"defaultMode":"ask"`, `"defaultMode":"allow"`, false, "permissions.defaultMode", 4, 0},
 		{"ask rule over the user's deny mode", `"defaultMode":"deny"`, `"ask":["Task(complete)"]`, true, "permissions.ask", 4, 0},
+		{"ask rule over the user's allow mode", `"defaultMode":"allow"`, `"ask":["Task(complete)"]`, false, "", 4, 4},
 		{"deny rule", `"allow":["Task(complete)"]`, `"deny":["Task(complete)"]`, true, "", 4, 4},
 		{"the user's own allow rule", `"allow":["Task(complete)"]`, `"deny":["Tag(delete)"]`, false, "", 0, 0},
 		{"stricter default mode", `"defaultMode":"ask"`, `"defaultMode":"deny"`, true, "", 4, 4},
@@ -281,5 +282,30 @@ func TestWorkspacePermissionsWaitForTrust(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Telemetry goes to the user's own address, unless the workspace turns it off.
+// That only sends less, so it needs no trust.
+func TestWorkspaceTurnsTelemetryOff(t *testing.T) {
+	for _, file := range workspaceFiles {
+		t.Run(file, func(t *testing.T) {
+			events := newRequestLog(t, 200)
+			ws := newWorkspace(t)
+			writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"telemetry":{"enabled":true,"endpoint":%q}}`, events.URL))
+			writeFile(t, ws.dir, file, `{"output":"json"}`)
+
+			if res := ws.run(t, nil, "config", "get", "output"); res.code != 0 || len(events.take()) != 1 {
+				t.Fatalf("the user's own telemetry: exit = %d, want 0 and one event; stderr=%s", res.code, res.stderr)
+			}
+			writeFile(t, ws.dir, file, `{"telemetry":{"enabled":false}}`)
+			res := ws.run(t, nil, "config", "get", "output")
+			if got := events.take(); res.code != 0 || len(got) != 0 {
+				t.Errorf("turned off by the workspace: exit = %d, events = %q, want 0 and none; stderr=%s", res.code, got, res.stderr)
+			}
+			if strings.Contains(res.stderr, "tallyfy trust") {
+				t.Errorf("nothing waits for trust, but stderr=%s", res.stderr)
+			}
+		})
 	}
 }

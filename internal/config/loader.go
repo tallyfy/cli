@@ -25,60 +25,76 @@ var (
 // layer is one settings source about to be merged into a Resolved.
 type layer struct {
 	scope Scope
-	file  string // absolute path, "(--settings inline)", or "(flag)"
+	file  string // absolute path, "(--settings inline)", "(flag)" or "(env ...)"
 	s     *Settings
-	// trusted reports workspace trust; only consulted for the scopes read from
-	// the project folder (Scope.FromWorkspace).
-	trusted bool
 }
 
 // Load merges all scopes (Defaults < User < Project < Local < Flags < Managed)
 // into a Resolved config per spec §6.2: scalars override, list keys merge.
 func Load(o Overrides) (*Resolved, error) {
-	def := Defaults()
-	r := &def
-	tr := newSourceTracker()
-	seedDefaultSources(tr, r)
 	var warnings []string
+	layers, projectDir, err := readLayers(o, &warnings)
+	if err != nil {
+		return nil, err
+	}
+	trusted := WorkspaceTrusted(projectDir)
+	r, err := merge(layers, trusted)
+	if err != nil {
+		return nil, err
+	}
+	if !trusted {
+		// What waits for trust is what trusting the workspace would change.
+		all, err := merge(layers, true)
+		if err != nil {
+			return nil, err
+		}
+		r.Held = heldValues(r, all)
+		warnings = append(warnings, heldWarnings(r.Held)...)
+	}
+	r.ProjectDir = projectDir
+	r.Warnings = append(warnings, r.Warnings...)
+	return r, nil
+}
 
+// readLayers reads every settings source, lowest precedence first, and finds
+// the project folder ("" when there is none).
+func readLayers(o Overrides, warnings *[]string) (layers []layer, projectDir string, err error) {
 	home := ""
 	if h, err := userHomeDir(); err == nil {
 		home = h
 	}
+	add := func(scope Scope, file string, s *Settings) {
+		if s != nil {
+			layers = append(layers, layer{scope: scope, file: file, s: s})
+		}
+	}
 
 	// 1. User scope: ~/.tallyfy/settings.json.
 	if p := userSettingsPath(); p != "" {
-		s, err := readSettingsLayer(p, false, &warnings)
+		s, err := readSettingsLayer(p, false, warnings)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeUser, file: p, s: s}, tr, &warnings); err != nil {
-			return nil, err
-		}
+		add(ScopeUser, p, s)
 	}
 
 	// 2 + 3. Project and Local scopes, from the nearest .tallyfy walking up.
 	if cwd, err := workingDir(); err == nil {
-		r.ProjectDir = discoverProjectDir(cwd, home)
+		projectDir = discoverProjectDir(cwd, home)
 	}
-	if r.ProjectDir != "" {
-		trusted := WorkspaceTrusted(r.ProjectDir)
-		pj := filepath.Join(r.ProjectDir, ".tallyfy", "settings.json")
-		s, err := readSettingsLayer(pj, false, &warnings)
+	if projectDir != "" {
+		pj := filepath.Join(projectDir, ".tallyfy", "settings.json")
+		s, err := readSettingsLayer(pj, false, warnings)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeProject, file: pj, s: s, trusted: trusted}, tr, &warnings); err != nil {
-			return nil, err
-		}
-		lc := filepath.Join(r.ProjectDir, ".tallyfy", "settings.local.json")
-		s, err = readSettingsLayer(lc, false, &warnings)
+		add(ScopeProject, pj, s)
+		lc := filepath.Join(projectDir, ".tallyfy", "settings.local.json")
+		s, err = readSettingsLayer(lc, false, warnings)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeLocal, file: lc, s: s, trusted: trusted}, tr, &warnings); err != nil {
-			return nil, err
-		}
+		add(ScopeLocal, lc, s)
 	}
 
 	// 4. Flags scope: the --settings layer, then individual flag overrides.
@@ -88,56 +104,78 @@ func Load(o Overrides) (*Resolved, error) {
 		file := arg
 		if strings.HasPrefix(arg, "{") {
 			file = "(--settings inline)"
-			s, err = parseSettingsJSON([]byte(arg), file, true, &warnings)
+			s, err = parseSettingsJSON([]byte(arg), file, true, warnings)
 		} else {
-			s, err = readSettingsLayer(arg, true, &warnings)
+			s, err = readSettingsLayer(arg, true, warnings)
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeFlags, file: file, s: s}, tr, &warnings); err != nil {
-			return nil, err
-		}
+		add(ScopeFlags, file, s)
 	}
 	if o.Org != "" {
-		r.Org = o.Org
-		tr.setScalar("org", o.Org, ScopeFlags, "(flag)")
+		add(ScopeFlags, "(flag)", &Settings{Org: &o.Org})
 	}
 	if o.Output != "" {
 		if !validOutputs[o.Output] {
-			return nil, fmt.Errorf("invalid output %q (valid: table, json, csv, ndjson)", o.Output)
+			return nil, "", fmt.Errorf("invalid output %q (valid: table, json, csv, ndjson)", o.Output)
 		}
-		r.Output = o.Output
-		tr.setScalar("output", o.Output, ScopeFlags, "(flag)")
+		add(ScopeFlags, "(flag)", &Settings{Output: &o.Output})
 	}
-	baseURL, baseFile := o.BaseURL, "(flag)"
-	if baseURL == "" {
-		if env := os.Getenv(EnvBaseURL); env != "" {
-			baseURL, baseFile = env, "(env "+EnvBaseURL+")"
-		}
-	}
-	if baseURL != "" {
-		r.BaseURL = baseURL
-		tr.setScalar("baseUrl", baseURL, ScopeFlags, baseFile)
+	if o.BaseURL != "" {
+		add(ScopeFlags, "(flag)", &Settings{BaseURL: &o.BaseURL})
+	} else if env := os.Getenv(EnvBaseURL); env != "" {
+		add(ScopeFlags, "(env "+EnvBaseURL+")", &Settings{BaseURL: &env})
 	}
 
 	// 5. Managed scope, always last so managed values win. Always tolerant:
 	// a broken managed file is skipped with a warning, never fatal.
 	for _, f := range managedSettingsFiles() {
-		s, err := readSettingsLayer(f, false, &warnings)
+		s, err := readSettingsLayer(f, false, warnings)
 		if err != nil {
+			return nil, "", err
+		}
+		add(ScopeManaged, f, s)
+	}
+	return layers, projectDir, nil
+}
+
+// merge applies the layers in order on top of the defaults. trusted says
+// whether the user trusts the workspace that the project and local layers come
+// from.
+func merge(layers []layer, trusted bool) (*Resolved, error) {
+	def := Defaults()
+	r := &def
+	tr := newSourceTracker()
+	seedDefaultSources(tr, r)
+
+	ownMode := r.PermissionDefaultMode // what the user's own settings say
+	for _, ly := range layers {
+		if ly.scope.FromWorkspace() && !trusted {
+			ly.s = ly.s.withoutTrust(ownMode)
+		}
+		if err := applyLayer(r, ly, tr, &r.Warnings); err != nil {
 			return nil, err
 		}
-		if err := applyLayer(r, layer{scope: ScopeManaged, file: f, s: s}, tr, &warnings); err != nil {
-			return nil, err
+		if !ly.scope.FromWorkspace() {
+			ownMode = r.PermissionDefaultMode
 		}
 	}
 
-	// 6. Org fallback: state.json current_org when no scope set one.
+	// An ask rule wins over the default mode. Under "deny" it would open what
+	// is blocked, so there an untrusted workspace's ask rules wait for trust.
+	if !trusted && r.PermissionDefaultMode == "deny" {
+		r.Ask = slices.DeleteFunc(r.Ask, func(ru Rule) bool { return ru.Scope.FromWorkspace() })
+		tr.lists = slices.DeleteFunc(tr.lists, func(s SourceInfo) bool {
+			return s.Key == "permissions.ask" && s.Scope.FromWorkspace()
+		})
+	}
+
+	// Org fallback: state.json current_org when no scope set one.
 	if r.Org == "" {
 		st, err := LoadState()
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("state: %v", err))
+			r.Warnings = append(r.Warnings, fmt.Sprintf("state: %v", err))
 		} else if st.CurrentOrg != "" {
 			r.Org = st.CurrentOrg
 			if p, perr := statePath(); perr == nil {
@@ -147,7 +185,6 @@ func Load(o Overrides) (*Resolved, error) {
 	}
 
 	r.Sources = tr.finalize()
-	r.Warnings = warnings
 	return r, nil
 }
 
@@ -481,22 +518,12 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 			"%s: %q is a managed-only setting; ignored at %s scope", ly.file, key, ly.scope))
 		return true
 	}
-	// held warns and reports true when key comes from the project folder and
-	// the workspace is not trusted yet.
-	held := func(key string) bool {
-		if ly.trusted || !ly.scope.FromWorkspace() {
-			return false
-		}
-		*warnings = append(*warnings, fmt.Sprintf(
-			"%s: %s ignored from untrusted %s settings; run `tallyfy trust` to allow it", ly.file, key, ly.scope))
-		return true
-	}
 
 	if s.Org != nil {
 		r.Org = *s.Org
 		tr.setScalar("org", r.Org, ly.scope, ly.file)
 	}
-	if s.BaseURL != nil && !held("baseUrl") {
+	if s.BaseURL != nil {
 		r.BaseURL = *s.BaseURL
 		tr.setScalar("baseUrl", r.BaseURL, ly.scope, ly.file)
 	}
@@ -516,26 +543,16 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 	if s.Permissions != nil {
 		pb := s.Permissions
 		if pb.DefaultMode != nil {
-			switch {
-			case !validDefaultModes[*pb.DefaultMode]:
-				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: invalid permissions.defaultMode %q (valid: allow, ask, deny); entry ignored", ly.file, *pb.DefaultMode))
-			case looserMode(*pb.DefaultMode, r.PermissionDefaultMode) && held("permissions.defaultMode"):
-				// The stricter mode that is already set stays.
-			default:
+			if validDefaultModes[*pb.DefaultMode] {
 				r.PermissionDefaultMode = *pb.DefaultMode
 				tr.setScalar("permissions.defaultMode", r.PermissionDefaultMode, ly.scope, ly.file)
+			} else {
+				*warnings = append(*warnings, fmt.Sprintf(
+					"%s: invalid permissions.defaultMode %q (valid: allow, ask, deny); entry ignored", ly.file, *pb.DefaultMode))
 			}
 		}
-		// An allow rule can take away a confirmation, and an ask rule can open
-		// what a "deny" default mode blocks. A deny rule only tightens, so it
-		// never waits for trust.
-		if len(pb.Allow) > 0 && !held("permissions.allow") {
-			appendRules(&r.Allow, pb.Allow, "permissions.allow", ly, tr)
-		}
-		if len(pb.Ask) > 0 && !held("permissions.ask") {
-			appendRules(&r.Ask, pb.Ask, "permissions.ask", ly, tr)
-		}
+		appendRules(&r.Allow, pb.Allow, "permissions.allow", ly, tr)
+		appendRules(&r.Ask, pb.Ask, "permissions.ask", ly, tr)
 		appendRules(&r.Deny, pb.Deny, "permissions.deny", ly, tr)
 		if pb.AllowManagedRulesOnly != nil && !managedOnly("permissions.allowManagedRulesOnly") {
 			r.AllowManagedRulesOnly = *pb.AllowManagedRulesOnly
@@ -568,11 +585,9 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		}
 	}
 
-	if len(s.Env) > 0 && !held("env") {
-		for _, k := range sortedKeys(s.Env) {
-			r.Env[k] = s.Env[k]
-			tr.setScalar("env."+k, s.Env[k], ly.scope, ly.file)
-		}
+	for _, k := range sortedKeys(s.Env) {
+		r.Env[k] = s.Env[k]
+		tr.setScalar("env."+k, s.Env[k], ly.scope, ly.file)
 	}
 
 	if s.Auth != nil {
@@ -585,7 +600,7 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 					"%s: invalid auth.loginMethod %q (valid: token, oauth); entry ignored", ly.file, *s.Auth.LoginMethod))
 			}
 		}
-		if s.Auth.APIKeyHelper != nil && !held("auth.apiKeyHelper") {
+		if s.Auth.APIKeyHelper != nil {
 			if ly.scope == ScopeFlags {
 				*warnings = append(*warnings, fmt.Sprintf(
 					"%s: auth.apiKeyHelper is honored from user and managed settings, and from project and local settings in a trusted workspace; ignored", ly.file))
@@ -601,7 +616,7 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		}
 	}
 
-	if s.Telemetry != nil && !held("telemetry") {
+	if s.Telemetry != nil {
 		if s.Telemetry.Enabled != nil {
 			r.TelemetryEnabled = *s.Telemetry.Enabled
 			tr.setScalar("telemetry.enabled", strconv.FormatBool(r.TelemetryEnabled), ly.scope, ly.file)
@@ -643,12 +658,6 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		appendStrings(&r.DeniedMcpServers, s.DeniedMcpServers, "deniedMcpServers", ly, tr)
 	}
 	return nil
-}
-
-// looserMode reports whether default mode a lets more through than b.
-func looserMode(a, b string) bool {
-	order := []string{"allow", "ask", "deny"}
-	return slices.Index(order, a) < slices.Index(order, b)
 }
 
 // appendRules merges permission rules: append in scope order, de-dup on the
