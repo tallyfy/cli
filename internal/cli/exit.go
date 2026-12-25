@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/tallyfy/cli/internal/auth"
 	"github.com/tallyfy/cli/internal/hooks"
@@ -21,6 +22,7 @@ const (
 	ExitValidation  = 7
 	ExitHookBlocked = 8
 	ExitBulkPartial = 9
+	ExitNotApproved = 10
 )
 
 // PermissionDeniedError is returned when the permission engine blocks a
@@ -47,6 +49,25 @@ type BulkPartialError struct {
 
 func (e *BulkPartialError) Error() string {
 	return "bulk operation partially failed"
+}
+
+// NotApprovedError is returned when the approval task a command waited for
+// ended without an approval (exit 10).
+type NotApprovedError struct {
+	Task   string // the title or ID the user asked for
+	Answer string // answerRejected or answerNone
+	By     string // who rejected the task, see taskCompleter
+}
+
+func (e *NotApprovedError) Error() string {
+	if e.Answer == answerNone {
+		return fmt.Sprintf("task %q is complete, but no approval answer is stored", e.Task)
+	}
+	msg := fmt.Sprintf("task %q was rejected", e.Task)
+	if e.By != "" {
+		msg += " by " + e.By
+	}
+	return msg
 }
 
 // UsageError marks bad flags/arguments (exit 2).
@@ -78,6 +99,10 @@ func exitCodeFor(err error) int {
 	var bp *BulkPartialError
 	if errors.As(err, &bp) {
 		return ExitBulkPartial
+	}
+	var na *NotApprovedError
+	if errors.As(err, &na) {
+		return ExitNotApproved
 	}
 	switch tallyfy.CategoryOf(err) {
 	case tallyfy.CategoryAuth:

@@ -468,7 +468,7 @@ func TestResourceMethods(t *testing.T) {
 		{
 			name: "CompleteTask", resp: itemResp(`{"id":"t1","status":"completed"}`),
 			invoke: func(c *Client) error {
-				tk, err := c.CompleteTask(ctx, "org1", "r1", "t1")
+				tk, err := c.CompleteTask(ctx, "org1", "r1", "t1", nil)
 				if err != nil {
 					return err
 				}
@@ -490,7 +490,7 @@ func TestResourceMethods(t *testing.T) {
 		{
 			name: "CompleteOrgTask", resp: itemResp(`{"id":"t1"}`),
 			invoke: func(c *Client) error {
-				_, err := c.CompleteOrgTask(ctx, "org1", "t1")
+				_, err := c.CompleteOrgTask(ctx, "org1", "t1", nil)
 				return err
 			},
 			wantMethod: "POST", wantPath: "/organizations/org1/completed-tasks",

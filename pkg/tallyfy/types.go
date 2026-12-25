@@ -96,10 +96,10 @@ type ListOptions struct {
 // --- Core resource models -------------------------------------------------
 //
 // Field sets are intentionally lean: the columns the CLI renders plus the
-// identifiers automation needs. Raw JSON is always available via -o json,
-// which re-serializes the API payload untouched. Shapes verified against the
-// live Swagger 2.0 spec (temporary/tallyfy-cli-build/swagger/) and the
-// api-support reference scripts.
+// identifiers automation needs. A command that renders one of these structs with
+// -o json prints only the fields declared here, so a field that scripts need has
+// to be added. Shapes verified against the live Swagger 2.0 spec
+// (temporary/tallyfy-cli-build/swagger/) and the api-support reference scripts.
 
 // Me is the current authenticated user (GET /me).
 type Me struct {
@@ -184,6 +184,17 @@ type Task struct {
 	Owners      json.RawMessage `json:"owners,omitempty"`
 	TaskType    string          `json:"task_type"`
 	CreatedAt   string          `json:"created_at"`
+
+	// IsApproved is the answer of an approval task: null until there is one.
+	// The status is "completed" for either answer.
+	IsApproved *bool `json:"is_approved"`
+	// Who completed the task: a member's user ID or a guest's email address.
+	CompleterID    *json.Number `json:"completer_id"`
+	CompleterGuest *string      `json:"completer_guest"`
+	// EveryoneMustComplete means everyone assigned to the task has to complete
+	// it. An approval task then has one combined answer, and the completer is
+	// only the last person who answered.
+	EveryoneMustComplete bool `json:"everyone_must_complete"`
 }
 
 // User is an organization member.

@@ -61,7 +61,7 @@ tallyfy org use org_abc123
 
 # 3. Read.
 tallyfy blueprint list
-tallyfy blueprint get bp_123 --output json | jq '.data.title'
+tallyfy blueprint get bp_123 --output json | jq '.title'
 
 # 4. Act.
 tallyfy process launch --blueprint "Employee Onboarding" --name "Jo Smith"
@@ -84,9 +84,11 @@ tallyfy task list --process run_456
   ```sh
   tallyfy task wait --process "$RUN_ID" --task "VP sign-off" --timeout 2h || exit 1
   ```
+  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed.
+  To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh
-  for org in $(tallyfy org list --json | jq -r '.[].id'); do
+  for org in $(tallyfy org list --all --output ndjson | jq -r '.id'); do
     tallyfy blueprint import standard-sop.json --org "$org"
   done
   ```
@@ -118,6 +120,7 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 | 7 | Validation error |
 | 8 | Blocked by a hook |
 | 9 | Partial failure in a bulk operation |
+| 10 | The approval task that `task wait` waited for ended without an approval |
 
 ## Configuration and safety
 
@@ -137,7 +140,19 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
 }
 ```
 
-The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. When you are stuck:
+Permission rules have the form `Resource(verb)`. They cover the commands that work with your Tallyfy data: `blueprint`, `process`, `task`, `user`, `guest`, `group`, `folder`, `tag`, `org list`, `org use`, `whoami` and `api`. They do not cover the commands that set up the CLI itself, such as `login`, `config`, `mcp`, `trust` and `update`. Deny always wins, and an organization can ship non-overridable managed policy.
+
+Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
+
+A hook gets a JSON event on its standard input. When it runs for `task complete`, `args` in that event can hold:
+
+| Name | Value | Hooks |
+|------|-------|-------|
+| `caller_answer` | `approved` or `rejected`, the answer you gave with `--approve` or `--reject` | `PreComplete`, `PostComplete` |
+| `task_complete` | `true` or `false`. It is `false` while other people still have to complete the task | `PostComplete` |
+| `is_approved` | `true` or `false`, the answer of the whole task. It is there only once the task has one | `PostComplete` |
+
+When you are stuck:
 
 ```sh
 tallyfy doctor                       # validate config, auth, connectivity, rules
