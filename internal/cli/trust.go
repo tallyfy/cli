@@ -17,33 +17,30 @@ func init() {
 
 A workspace's .tallyfy folder can come from someone else, for example with a
 repository you cloned. Until you trust the workspace, its settings.json and
-settings.local.json can only make the CLI stricter.
+settings.local.json can only make the CLI stricter. Only these apply:
 
-These settings are skipped with a warning, and the command carries on:
+  permissions.deny         rules that block a command
+  permissions.ask          rules that ask first, unless the default mode is deny
+  permissions.defaultMode  when it is at least as strict as your own
+  mcp.disabledServers      MCP servers that are turned off
+  telemetry.enabled        when it is false
+  update.autoUpdate        when it is false
 
-  hooks                    run a command before or after an action
-  env                      environment variables for hooks and helpers
-  permissions.allow        rules that let a command through
-  permissions.defaultMode  when it is less strict than your own
-  telemetry                turning it on, or choosing its address
-  update.channel           the releases that "tallyfy update" installs
-
-A command that needs one of these stops with exit code 2, unless you already
-use the same value or name one yourself:
+Every other setting is skipped with a warning, hooks and env included, and the
+command carries on. A command that needs one of these three stops with exit
+code 2, unless you already use the same value or name one yourself:
 
   baseUrl             where requests go: --base-url, TALLYFY_BASE_URL
   org                 the organization to act in: --org
   auth.apiKeyHelper   where the token comes from: --api-key, TALLYFY_API_TOKEN
 
 "tallyfy run" refuses a command that only the workspace has, and "tallyfy mcp
-snippet" refuses to print the workspace's servers.
-
-Deny rules, ask rules and a stricter defaultMode apply without trust. Ask rules
-wait when the default mode is deny. Keys for managed settings only, such as
-permissions.allowManagedRulesOnly, never apply from a workspace.
+snippet" refuses to print the workspace's servers. Keys for managed settings
+only, such as permissions.allowManagedRulesOnly, never apply from a workspace.
 
 Look at the .tallyfy folder before you trust it. Trust belongs to the path of
-the folder, so whatever arrives in that path later is trusted too.
+the folder, so whatever arrives in that path later is trusted too. The list of
+trusted folders is in ~/.tallyfy/state.json, so trusting needs a home folder.
 
 "tallyfy trust" asks no question and needs no API token, so a CI job can run it
 after the checkout. Do that only for branches that the repository's owners

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cli.tallyfy.com/schemas/settings.json",
   "title": "Tallyfy CLI settings",
-  "description": "Configuration for the tallyfy CLI. Place at ~/.tallyfy/settings.json (user), .tallyfy/settings.json (project, committed), or .tallyfy/settings.local.json (project, personal). Scalar keys override by scope precedence; list keys (permissions, hooks, MCP servers) merge across scopes.",
+  "description": "Configuration for the tallyfy CLI. Place at ~/.tallyfy/settings.json (user), .tallyfy/settings.json (project, committed), or .tallyfy/settings.local.json (project, personal). Until `tallyfy trust`, only these keys apply from the two project files: permissions.deny, permissions.ask, a permissions.defaultMode at least as strict as yours, mcp.disabledServers, and telemetry.enabled and update.autoUpdate when false. Scalar keys override by scope precedence; list keys (permissions, hooks, MCP servers) merge across scopes.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -14,19 +14,19 @@
     "baseUrl": {
       "type": "string",
       "format": "uri",
-      "description": "API base URL. Defaults to https://api.tallyfy.com. In a project or local file it applies only after `tallyfy trust`. Until then, a command that sends requests stops when yours is another one.",
+      "description": "API base URL. Defaults to https://api.tallyfy.com. In a project or local file it applies only after `tallyfy trust`. Until then, a command that sends requests to the API stops when yours is another one, except `tallyfy doctor`, which checks yours. `tallyfy update` does not use it.",
       "default": "https://api.tallyfy.com"
     },
     "output": {
       "type": "string",
       "enum": ["table", "json", "csv", "ndjson"],
-      "description": "Default output format.",
+      "description": "Default output format. In a project or local file it applies only after `tallyfy trust`.",
       "default": "table"
     },
     "permissions": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins. Until `tallyfy trust`, a project or local file can only tighten the rules: allow rules and a less strict defaultMode wait, and so do ask rules when the default mode is deny.",
+      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins. Until `tallyfy trust`, a project or local file can only tighten the rules: allow rules and a defaultMode less strict than yours wait, and so do ask rules when the default mode is deny.",
       "properties": {
         "defaultMode": {
           "type": "string",
@@ -58,7 +58,7 @@
     "mcp": {
       "type": "object",
       "additionalProperties": false,
-      "description": "MCP server enablement. enabledServers/disabledServers merge across scopes.",
+      "description": "MCP server enablement. enabledServers/disabledServers merge across scopes. In a project or local file only disabledServers applies before `tallyfy trust`.",
       "properties": {
         "enableAllProjectServers": { "type": "boolean" },
         "enabledServers": { "type": "array", "items": { "type": "string" } },
@@ -101,6 +101,7 @@
         "loginMethod": {
           "type": "string",
           "enum": ["token", "oauth"],
+          "description": "Sign-in method. Only token is in use in this version. In a project or local file it applies only after `tallyfy trust`.",
           "default": "token"
         },
         "apiKeyHelper": {
@@ -132,7 +133,11 @@
           "description": "Releases that `tallyfy update` installs. In a project or local file it applies only after `tallyfy trust`.",
           "default": "stable"
         },
-        "autoUpdate": { "type": "boolean", "default": true }
+        "autoUpdate": {
+          "type": "boolean",
+          "description": "Look for a newer release once a day, and say so when there is one. Before `tallyfy trust`, a project or local file can only turn it off.",
+          "default": true
+        }
       }
     },
     "requiredMinimumVersion": {

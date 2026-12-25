@@ -29,30 +29,35 @@ tallyfy update
 
 ## Settings that wait for trust
 
-A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Until you run `tallyfy trust` in that project, its `settings.json` and `settings.local.json` can only make the CLI stricter. They cannot run a program, loosen one of your rules, or change where your requests go or who sends them.
+A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Until you run `tallyfy trust` in that project, only a short list of settings from its `settings.json` and `settings.local.json` applies. Every other setting waits.
 
-### What happens until you trust a project
+### What applies before you trust a project
 
-The CLI skips these settings, prints a warning on stderr and carries on with your own:
+These settings can only make the CLI stricter, so they apply at once. This is the whole list:
 
-- `hooks`, which run a command before or after an action
-- `env`, the environment variables for hooks and for `auth.apiKeyHelper`
-- `permissions.allow`, whose rules let a command through without a question
-- `permissions.defaultMode`, when it is less strict than your own
-- `telemetry.enabled` set to `true`, and `telemetry.endpoint`, the address for usage data
-- `update.channel`, which chooses the releases that `tallyfy update` installs
+- `permissions.deny`, the rules that block a command
+- `permissions.ask`, the rules that ask you first. They wait when the default mode is `deny`, because there they would open what is blocked.
+- `permissions.defaultMode`, when it is at least as strict as your own
+- `mcp.disabledServers`, the MCP servers that are turned off
+- `telemetry.enabled`, when it is `false`
+- `update.autoUpdate`, when it is `false`
+
+### What happens to the settings that wait
+
+The CLI prints a warning on stderr that names them, and carries on with your own. That covers `hooks`, `env`, `permissions.allow`, `output`, `auth.loginMethod`, `mcp.enableAllProjectServers`, `mcp.enabledServers`, `telemetry.endpoint`, `update.channel` and everything else that is not on the list above.
 
 A skipped hook does not stop the command. If a project uses a `Pre` hook to block an action, the action goes ahead until you trust the project.
 
-A command that needs one of these settings stops with exit code 2. It does not go on with your own value, because it would then act somewhere, or as someone, that the project does not mean:
+A command that needs one of these settings stops with exit code 2, also with `--dry-run`. It does not go on with your own value, because it would then act somewhere, or as someone, that the project does not mean:
 
 - `baseUrl`, the address that requests and your token are sent to. To name the address yourself, pass `--base-url` or set `TALLYFY_BASE_URL`.
-- `org`, the organization that the command acts in. To name it yourself, pass `--org`.
+- `org`, the organization that the command acts in. `tallyfy api` and `tallyfy org current` need it too. To name it yourself, pass `--org`.
 - `auth.apiKeyHelper`, the command that supplies the API token. To supply the token yourself, pass `--api-key` or set `TALLYFY_API_TOKEN`.
 
-Nothing stops when the project names the value you already use. Commands that send no request, such as `tallyfy config` and `tallyfy trust`, do not stop either.
+Nothing stops when the project names the value you already use, or when a command needs none of the three, such as `tallyfy config` and `tallyfy trust`. Two commands use the network and still do not stop:
 
-These settings apply at once, because they only tighten your own: `permissions.deny`, `permissions.ask`, a stricter `permissions.defaultMode`, and `telemetry.enabled` set to `false`. There is one exception. When the default mode is `deny`, ask rules wait for trust, because there they would open what is blocked.
+- `tallyfy doctor` checks your own address, and names each value that waits.
+- `tallyfy update` asks for releases on your own channel.
 
 Two more files of the project wait:
 
@@ -63,7 +68,9 @@ Your user settings (`~/.tallyfy/settings.json`), managed settings, flags and env
 
 ### What trust covers
 
-Trust belongs to the path of the project folder. It stays when the files change, and also when you delete the folder and put another repository at the same path. Whatever arrives there later is trusted, so look at the `.tallyfy/` folder each time a change to it comes in. `tallyfy trust remove` takes the trust away.
+Trust belongs to the path of the project folder, with symbolic links resolved. A link that you point at another folder later does not take the trust along. Trust stays when the files change, and also when you delete the folder and put another repository at the same path. Whatever arrives there later is trusted, so look at the `.tallyfy/` folder each time a change to it comes in. `tallyfy trust remove` takes the trust away.
+
+Your trust list is in `~/.tallyfy/state.json`, so trusting a project needs a home folder. Where there is none, for example in a container that does not set `HOME`, no project is trusted. The warning and the error then say why, and you can name the values yourself with the flags and variables above.
 
 In CI, run `tallyfy trust` only for branches that the repository's owners control. For a build of someone else's change, such as a pull request from a fork, name the values yourself with `--base-url` or `TALLYFY_BASE_URL`, `--org`, and `--api-key` or `TALLYFY_API_TOKEN`. On a runner that keeps its home folder, trust lasts from one job to the next, so it also covers later builds in the same path.
 

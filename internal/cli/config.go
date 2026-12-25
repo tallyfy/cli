@@ -22,8 +22,8 @@ Settings merge across six scopes (defaults < user < project < local < flags
 merge. Use ` + "`config list --show-sources`" + ` to see which file set each value.
 
 Until you run ` + "`tallyfy trust`" + ` in a project, its two files (project and local
-scope) can only make the CLI stricter. ` + "`config list`, `config get` and `doctor`" + `
-mark a value that waits for trust.`,
+scope) can only make the CLI stricter, for example with deny rules. Every other
+setting in them waits, and ` + "`config list`, `config get` and `doctor`" + ` mark it.`,
 		}
 		cmd.AddCommand(configGetCmd(), configSetCmd(), configListCmd())
 		root.AddCommand(cmd)
