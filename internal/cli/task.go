@@ -20,7 +20,7 @@ func init() {
 }
 
 // taskListColumns is the column set for task lists and the single-task views.
-var taskListColumns = []string{"ID", "TITLE", "STATUS", "DEADLINE", "TYPE"}
+var taskListColumns = []string{"ID", "TITLE", "STATUS", "DEADLINE", "TYPE", "ANSWER"}
 
 func newTaskCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -30,7 +30,10 @@ func newTaskCmd() *cobra.Command {
 
 Tasks live inside a process (run) or stand alone as one-off tasks. The
 ` + "`task wait`" + ` subcommand blocks until a named task completes and is the
-building block for CI/CD approval gates.`,
+building block for CI/CD approval gates.
+
+For an approval task the ANSWER column says approved or rejected. The STATUS
+column says completed for both.`,
 	}
 	cmd.AddCommand(
 		newTaskListCmd(),
@@ -363,9 +366,12 @@ func newTaskWaitCmd() *cobra.Command {
 		Long: `Poll a process until the named task completes.
 
 Exits 0 the moment the task is complete, or 1 when --timeout elapses first.
+If the task is an approval task and the answer is Reject, it exits 10 and
+says who rejected it when the API gives that.
+
 Designed for headless pipelines: it never prompts, writes progress to stderr,
-and writes the final task to stdout. --task matches an exact task ID or an
-exact task title (case-insensitive).`,
+and writes the final task to stdout, also after a rejection. --task matches an
+exact task ID or an exact task title (case-insensitive).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)
@@ -414,8 +420,14 @@ exact task title (case-insensitive).`,
 				}
 				task, found := findTask(tasks, sel)
 				if found && taskIsComplete(task) {
+					if err := ctx.RenderItem(taskListColumns, taskRow(task), task); err != nil {
+						return err
+					}
+					if taskAnswer(task) == answerRejected {
+						return &TaskRejectedError{Task: sel, By: taskCompleter(task)}
+					}
 					ctx.Infof("task %q is complete\n", sel)
-					return ctx.RenderItem(taskListColumns, taskRow(task), task)
+					return nil
 				}
 
 				status := "not found"
@@ -450,7 +462,7 @@ exact task title (case-insensitive).`,
 // --- rendering + selection helpers (task-scoped names) ----------------------
 
 func taskRow(t tallyfy.Task) []string {
-	return []string{t.ID, t.Title, t.Status, deref(t.Deadline), t.TaskType}
+	return []string{t.ID, t.Title, t.Status, deref(t.Deadline), t.TaskType, taskAnswer(t)}
 }
 
 func taskRows(ts []tallyfy.Task) [][]string {
@@ -490,6 +502,39 @@ func taskIsComplete(t tallyfy.Task) bool {
 		return true
 	}
 	return false
+}
+
+// The two answers of an approval task, in the API's own words.
+const (
+	answerApproved = "approved"
+	answerRejected = "rejected"
+)
+
+// taskAnswer returns the answer of a completed approval task, and "" for any
+// other task. A completed approval task with no stored answer counts as
+// rejected, as it does in the API's own process totals.
+func taskAnswer(t tallyfy.Task) string {
+	if t.TaskType != "approval" || !taskIsComplete(t) {
+		return ""
+	}
+	if t.IsApproved != nil && *t.IsApproved {
+		return answerApproved
+	}
+	return answerRejected
+}
+
+// taskCompleter names the one person who completed a task, or returns "" when
+// the API does not say or several people had to.
+func taskCompleter(t tallyfy.Task) string {
+	switch {
+	case t.EveryoneMustComplete:
+		return ""
+	case deref(t.CompleterGuest) != "":
+		return "guest " + *t.CompleterGuest
+	case t.CompleterID != nil:
+		return "user " + t.CompleterID.String()
+	}
+	return ""
 }
 
 // rawItem returns raw for lossless -o json output, substituting an empty

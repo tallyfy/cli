@@ -368,6 +368,29 @@ func TestTaskIsComplete(t *testing.T) {
 	}
 }
 
+func TestTaskAnswer(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name string
+		task tallyfy.Task
+		want string
+	}{
+		{name: "approved", task: tallyfy.Task{TaskType: "approval", Status: "completed", IsApproved: &yes}, want: answerApproved},
+		{name: "rejected", task: tallyfy.Task{TaskType: "approval", Status: "completed", IsApproved: &no}, want: answerRejected},
+		{name: "completed with no stored answer counts as rejected", task: tallyfy.Task{TaskType: "approval", Status: "completed"}, want: answerRejected},
+		{name: "not completed yet", task: tallyfy.Task{TaskType: "approval", Status: "in-progress"}, want: ""},
+		{name: "ordinary task", task: tallyfy.Task{TaskType: "task", Status: "completed"}, want: ""},
+		{name: "expired task is not a rejection", task: tallyfy.Task{TaskType: "expiring", Status: "completed", IsApproved: &no}, want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := taskAnswer(tc.task); got != tc.want {
+				t.Errorf("taskAnswer(%+v) = %q, want %q", tc.task, got, tc.want)
+			}
+		})
+	}
+}
+
 // --- run.go ----------------------------------------------------------------------
 
 func TestParseRunArgs(t *testing.T) {

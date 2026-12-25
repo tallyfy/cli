@@ -184,6 +184,17 @@ type Task struct {
 	Owners      json.RawMessage `json:"owners,omitempty"`
 	TaskType    string          `json:"task_type"`
 	CreatedAt   string          `json:"created_at"`
+
+	// IsApproved is the answer of an approval task: null until it is completed.
+	// The status is "completed" for either answer.
+	IsApproved *bool `json:"is_approved"`
+	// Who completed the task: a member's user ID or a guest's email address.
+	CompleterID    *json.Number `json:"completer_id"`
+	CompleterGuest *string      `json:"completer_guest"`
+	// EveryoneMustComplete means several people had to complete the task. An
+	// approval task then has one combined answer, and the completer is only the
+	// last person who answered.
+	EveryoneMustComplete bool `json:"everyone_must_complete"`
 }
 
 // User is an organization member.

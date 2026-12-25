@@ -84,6 +84,7 @@ tallyfy task list --process run_456
   ```sh
   tallyfy task wait --process "$RUN_ID" --task "VP sign-off" --timeout 2h || exit 1
   ```
+  If the task is an approval task, the command exits 0 when it is approved and 10 when it is rejected, with the rejection on stderr. If there is no answer before the timeout, it exits 1. For any other task it exits 0 once the task is completed.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh
   for org in $(tallyfy org list --json | jq -r '.[].id'); do
@@ -118,6 +119,7 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 | 7 | Validation error |
 | 8 | Blocked by a hook |
 | 9 | Partial failure in a bulk operation |
+| 10 | The approval task that `task wait` waited for was rejected |
 
 ## Configuration and safety
 
