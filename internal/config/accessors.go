@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,6 +109,20 @@ func renderJSON(v any) string {
 		return ""
 	}
 	return string(b)
+}
+
+// MCPServerOffBy returns the setting that turns the MCP server off, or "" when
+// none does. Names have to match exactly.
+func (r *Resolved) MCPServerOffBy(name string) string {
+	switch {
+	case slices.Contains(r.DeniedMcpServers, name):
+		return "deniedMcpServers"
+	case len(r.AllowedMcpServers) > 0 && !slices.Contains(r.AllowedMcpServers, name):
+		return "allowedMcpServers"
+	case slices.Contains(r.MCPDisabledServers, name):
+		return "mcp.disabledServers"
+	}
+	return ""
 }
 
 // ListEffective returns the ordered (key, value, scope) rows for

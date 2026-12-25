@@ -740,3 +740,29 @@ func TestMCPSnippetWaitsForTrust(t *testing.T) {
 		t.Errorf("trusted: exit = %d, stdout = %q, want 0 and %q", res.code, res.stdout, want)
 	}
 }
+
+// A setting that turns an MCP server off applies at once, also from a project
+// that is not trusted.
+func TestDisabledMCPServerIsOff(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"b":{"type":"http","url":"https://b.example"},"a":{"type":"http","url":"https://a.example"}}}`)
+	writeFile(t, ws.dir, "settings.json", `{"mcp":{"disabledServers":["a"]}}`)
+	// check asserts the list, that `mcp snippet` refuses a, and what it says to b.
+	check := func(when string, snippetB int) {
+		t.Helper()
+		want := "NAME,TYPE,URL/COMMAND,STATUS\na,http,https://a.example,off (mcp.disabledServers)\nb,http,https://b.example,\n"
+		if res := ws.run(t, nil, "mcp", "list", "-o", "csv"); res.code != 0 || res.stdout != want {
+			t.Errorf("%s: exit = %d, list =\n%swant 0 and\n%s", when, res.code, res.stdout, want)
+		}
+		res := ws.run(t, nil, "mcp", "snippet", "a")
+		if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "MCP server a is off (mcp.disabledServers)") {
+			t.Errorf("%s: snippet a: exit = %d, stdout = %q, want 2 and a refusal that names the setting; stderr=%s", when, res.code, res.stdout, res.stderr)
+		}
+		if res := ws.run(t, nil, "mcp", "snippet", "b"); res.code != snippetB {
+			t.Errorf("%s: snippet b: exit = %d, want %d; stderr=%s", when, res.code, snippetB, res.stderr)
+		}
+	}
+	check("not trusted", 2)
+	ws.trust(t)
+	check("trusted", 0)
+}

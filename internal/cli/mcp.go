@@ -2,11 +2,14 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/mcpconfig"
 )
 
@@ -30,7 +33,14 @@ func mcpListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List configured MCP servers",
-		Args:  cobra.NoArgs,
+		Long: `List the MCP servers in the project's .tallyfy/mcp.json.
+
+STATUS says "off", with the name of the setting, for a server that your
+settings turn off. That is a server listed in mcp.disabledServers. In managed
+settings it is also a server listed in deniedMcpServers, and one that is missing
+from allowedMcpServers when that list is set. ` + "`tallyfy mcp snippet`" + ` refuses a
+server that is off.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, false)
 			if err != nil {
@@ -40,21 +50,31 @@ func mcpListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cols := []string{"NAME", "TYPE", "URL/COMMAND"}
+			cols := []string{"NAME", "TYPE", "URL/COMMAND", "STATUS"}
 			rows := make([][]string, 0, len(f.MCPServers))
 			items := make([]any, 0, len(f.MCPServers))
-			for name, s := range f.MCPServers {
+			for _, name := range slices.Sorted(maps.Keys(f.MCPServers)) {
+				s, status := f.MCPServers[name], mcpStatus(ctx.Cfg, name)
 				target := s.URL
 				if target == "" {
 					target = s.Cmd
 				}
-				rows = append(rows, printableRow(name, s.Type, target))
-				items = append(items, map[string]any{"name": name, "server": s})
+				rows = append(rows, printableRow(name, s.Type, target, status))
+				items = append(items, map[string]any{"name": name, "server": s, "status": status})
 			}
 			ctx.Infof("config file: %s\n", mcpconfig.Path(ctx.Cfg.ProjectDir))
 			return ctx.RenderList(cols, rows, items)
 		},
 	}
+}
+
+// mcpStatus says that the settings turn an MCP server off, and which one does.
+// It is "" for a server that is on.
+func mcpStatus(cfg *config.Resolved, name string) string {
+	if setting := cfg.MCPServerOffBy(name); setting != "" {
+		return "off (" + setting + ")"
+	}
+	return ""
 }
 
 func mcpAddCmd() *cobra.Command {
@@ -140,7 +160,8 @@ func mcpSnippetCmd() *cobra.Command {
 		Short: "Print an AI client's config block for a configured server",
 		Long: `Print the configuration block to paste into an AI client so it can reach
 one of your configured MCP servers. The servers come from the project's
-.tallyfy/mcp.json, so run ` + "`tallyfy trust`" + ` in the project first.
+.tallyfy/mcp.json, so run ` + "`tallyfy trust`" + ` in the project first. A server that
+your settings turn off is refused, and ` + "`tallyfy mcp list`" + ` marks it.
 
   tallyfy mcp snippet tallyfy                     # for Claude Code, the default
   tallyfy mcp snippet tallyfy --client cursor`,
@@ -150,22 +171,10 @@ one of your configured MCP servers. The servers come from the project's
 			if err != nil {
 				return err
 			}
-			name := args[0]
 			client, _ := cmd.Flags().GetString("client")
-			f, err := mcpconfig.Load(ctx.Cfg.ProjectDir)
+			snippet, note, err := mcpSnippet(ctx.Cfg, client, args[0])
 			if err != nil {
 				return err
-			}
-			server, ok := f.MCPServers[name]
-			if !ok {
-				return &UsageError{Msg: "no MCP server named " + name + " (run `tallyfy mcp list`)"}
-			}
-			if dir := ctx.Cfg.ProjectDir; dir != "" && !ctx.Cfg.Trusted {
-				return &UsageError{Msg: mcpconfig.Path(dir) + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
-			}
-			snippet, note, err := mcpconfig.Snippet(runtime.GOOS, client, name, server)
-			if err != nil {
-				return &UsageError{Msg: err.Error()}
 			}
 			ctx.Printf("%s\n", snippet)
 			if note != "" {
@@ -176,4 +185,35 @@ one of your configured MCP servers. The servers come from the project's
 	}
 	cmd.Flags().String("client", "claude-code", "target AI client: "+strings.Join(mcpconfig.SupportedClients, ", "))
 	return cmd
+}
+
+// mcpSnippet returns the configuration block for one server of mcp.json, and a
+// note for the user, which is "" when there is nothing to say. It refuses a
+// server that is off, and one from a folder that the user does not trust.
+func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string, err error) {
+	f, err := mcpconfig.Load(cfg.ProjectDir)
+	if err != nil {
+		return "", "", err
+	}
+	server, ok := f.MCPServers[name]
+	if !ok {
+		return "", "", &UsageError{Msg: "no MCP server named " + name + " (run `tallyfy mcp list`)"}
+	}
+	if status := mcpStatus(cfg, name); status != "" {
+		return "", "", &UsageError{Msg: "MCP server " + name + " is " + status + ". `tallyfy config list --show-sources` names the file that says so"}
+	}
+	path := mcpconfig.Path(cfg.ProjectDir)
+	switch {
+	case cfg.ProjectDir != "" && !cfg.Trusted:
+		return "", "", &UsageError{Msg: path + " comes from a workspace that is not trusted; " + cfg.NextStep()}
+	case cfg.ProjectDir == "" && !config.InHomeDir():
+		// No project was found, but the working folder has an mcp.json. That is the
+		// root of a drive, which never counts as a project.
+		return "", "", &UsageError{Msg: path + " is in the root folder of a drive, which cannot be trusted. Move your project to a folder of its own"}
+	}
+	snippet, note, err = mcpconfig.Snippet(runtime.GOOS, client, name, server)
+	if err != nil {
+		return "", "", &UsageError{Msg: err.Error()}
+	}
+	return snippet, note, nil
 }

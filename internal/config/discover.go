@@ -55,6 +55,14 @@ func sameDir(a, b string) bool {
 	return os.SameFile(fa, fb)
 }
 
+// InHomeDir reports whether the working folder is the user's home folder. Its
+// .tallyfy folder holds the user's own files.
+func InHomeDir() bool {
+	home, homeErr := userHomeDir()
+	cwd, cwdErr := workingDir()
+	return homeErr == nil && cwdErr == nil && sameDir(cwd, home)
+}
+
 // discoverProjectDir walks up from cwd looking for the nearest directory that
 // contains a .tallyfy directory and returns it as the project dir. The walk
 // stops (exclusive) at $HOME, because ~/.tallyfy is the user scope and never a

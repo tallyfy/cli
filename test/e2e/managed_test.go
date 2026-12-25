@@ -94,4 +94,24 @@ func TestManagedSettings(t *testing.T) {
 			t.Error("a release inside the limits was not downloaded")
 		}
 	})
+
+	for _, tc := range []struct{ setting, value string }{
+		{"deniedMcpServers", `["a"]`},
+		{"allowedMcpServers", `["b"]`},
+	} {
+		t.Run(tc.setting, func(t *testing.T) {
+			settings := fmt.Sprintf(`{%q:%s}`, tc.setting, tc.value)
+			off := "off (" + tc.setting + ")"
+			want := "NAME,TYPE,URL/COMMAND,STATUS\na,http,https://a.example," + off + "\nb,http,https://b.example,\n"
+			if res := run(t, settings, "mcp", "list", "-o", "csv"); res.code != 0 || res.stdout != want {
+				t.Errorf("exit = %d, list =\n%swant 0 and\n%s", res.code, res.stdout, want)
+			}
+			if res := run(t, settings, "mcp", "snippet", "a"); res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "MCP server a is "+off) {
+				t.Errorf("snippet a: exit = %d, stdout = %q, want 2 and a refusal; stderr=%s", res.code, res.stdout, res.stderr)
+			}
+			if res := run(t, settings, "mcp", "snippet", "b"); res.code != 0 {
+				t.Errorf("snippet b: exit = %d, want 0; stderr=%s", res.code, res.stderr)
+			}
+		})
+	}
 }

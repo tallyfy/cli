@@ -60,9 +60,13 @@
       "additionalProperties": false,
       "description": "MCP server enablement. enabledServers/disabledServers merge across scopes. In a project or local file only disabledServers applies before `tallyfy trust`.",
       "properties": {
-        "enableAllProjectServers": { "type": "boolean" },
-        "enabledServers": { "type": "array", "items": { "type": "string" } },
-        "disabledServers": { "type": "array", "items": { "type": "string" } }
+        "enableAllProjectServers": { "type": "boolean", "description": "Not in use in this version." },
+        "enabledServers": { "type": "array", "items": { "type": "string" }, "description": "Not in use in this version." },
+        "disabledServers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Names of MCP servers that are off. `tallyfy mcp list` marks them, and `tallyfy mcp snippet` refuses them."
+        }
       }
     },
     "hooks": {
@@ -151,12 +155,12 @@
     "allowedMcpServers": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Managed scope only: restrict which MCP servers may be wired in."
+      "description": "Managed scope only: names of the only MCP servers that are on. `tallyfy mcp list` marks every other one as off, and `tallyfy mcp snippet` refuses it. An empty list turns nothing off."
     },
     "deniedMcpServers": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Managed scope only: MCP servers that may never be wired in."
+      "description": "Managed scope only: names of MCP servers that are off, also when allowedMcpServers has them. `tallyfy mcp list` marks them, and `tallyfy mcp snippet` refuses them."
     }
   }
 }
