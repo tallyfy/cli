@@ -37,17 +37,17 @@
         "allow": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Resource(verb)[@org] rules to allow, e.g. \"Blueprint(list)\", \"Task(complete)@org_abc\". Answering an approval task is Task(approve) or Task(reject), and Task(complete) covers neither."
+          "description": "Resource(verb)[@org] rules to allow, e.g. \"Blueprint(list)\", \"Task(complete)@org_abc\". Answering an approval task is Task(approve) or Task(reject), and allowing Task(complete) allows neither."
         },
         "ask": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Rules that prompt interactively (deny in non-interactive runs unless --yes)."
+          "description": "Rules that prompt interactively (deny in non-interactive runs unless --yes). A rule for Task(complete) also applies to Task(approve) and Task(reject)."
         },
         "deny": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Rules to block. Wildcards allowed, e.g. \"*(delete)\"."
+          "description": "Rules to block. Wildcards allowed, e.g. \"*(delete)\". A rule for Task(complete) also applies to Task(approve) and Task(reject)."
         },
         "allowManagedRulesOnly": {
           "type": "boolean",
@@ -76,7 +76,7 @@
           "properties": {
             "matcher": {
               "type": "string",
-              "description": "Resource(verb) matcher, with the verbs of the permission rules; empty or \"*\" matches all."
+              "description": "Resource(verb) matcher, with the verbs of the permission rules; empty or \"*\" matches all. Task(complete) also matches Task(approve) and Task(reject)."
             },
             "type": {
               "type": "string",

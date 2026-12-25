@@ -140,7 +140,19 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
 }
 ```
 
-The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`, and a rule for `Task(complete)` covers neither. Hook matchers use the same verbs, and a `PreComplete` or `PostComplete` hook reads the answer as `args.is_approved` in its JSON input. When you are stuck:
+The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy.
+
+Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
+
+A hook gets a JSON event on its standard input. When it runs for `task complete`, `args` in that event can hold:
+
+| Name | Value | Hooks |
+|------|-------|-------|
+| `caller_answer` | `approved` or `rejected`, the answer you gave with `--approve` or `--reject` | `PreComplete`, `PostComplete` |
+| `task_complete` | `true` or `false`. It is `false` while other people still have to complete the task | `PostComplete` |
+| `is_approved` | `true` or `false`, the answer of the whole task. It is there only once the task has one | `PostComplete` |
+
+When you are stuck:
 
 ```sh
 tallyfy doctor                       # validate config, auth, connectivity, rules

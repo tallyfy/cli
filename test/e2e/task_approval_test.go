@@ -2,10 +2,12 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -22,6 +24,9 @@ var gateTasks = map[string]string{
 	"task_blank":    `{"id":"task_blank","title":"Old sign-off","status":"completed","task_type":"approval","is_approved":null,"completed_at":"2026-12-01T10:00:00Z","completer_id":10432,"everyone_must_complete":false}`,
 	"task_open":     `{"id":"task_open","title":"CFO sign-off","status":"in-progress","task_type":"approval","is_approved":null,"completed_at":null,"completer_id":null,"everyone_must_complete":false}`,
 	"task_plain":    `{"id":"task_plain","title":"Write notes","status":"completed","task_type":"task","is_approved":null,"completed_at":"2026-12-01T10:00:00Z","completer_id":10432,"everyone_must_complete":false}`,
+	// Everyone has to complete these two, and others still have to.
+	"task_board":  `{"id":"task_board","title":"Board sign-off","status":"in-progress","task_type":"approval","is_approved":null,"completed_at":null,"completer_id":null,"everyone_must_complete":true}`,
+	"task_shared": `{"id":"task_shared","title":"Read the policy","status":"in-progress","task_type":"task","is_approved":null,"completed_at":null,"completer_id":null,"everyone_must_complete":true}`,
 }
 
 // newGateAPI serves run_gate's task list and each of its tasks.
@@ -153,14 +158,21 @@ func wantRejectedJSON(t *testing.T, out string) {
 	}
 }
 
-// newCompleteAPI answers a request to complete a task as the API does: an
-// approval task needs is_approved, and any other task is completed whatever
-// answer comes with it. It also serves each task of run_gate. It returns the
-// body of the last request to complete a task.
-func newCompleteAPI(t *testing.T) (*httptest.Server, *string) {
+// completeAPI is a stand-in API for `task complete`, with what it was sent.
+type completeAPI struct {
+	url      string
+	requests int    // all requests, also the ones that only read a task
+	body     string // of the last request to complete a task
+}
+
+// newCompleteAPI serves each task of run_gate. It answers a request to complete
+// a task as the API does: an approval task needs is_approved, and any other
+// task is completed whatever answer comes with it.
+func newCompleteAPI(t *testing.T) *completeAPI {
 	t.Helper()
-	var body string
+	api := &completeAPI{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.requests++
 		if !authorized(w, r) {
 			return
 		}
@@ -173,24 +185,32 @@ func newCompleteAPI(t *testing.T) (*httptest.Server, *string) {
 			writeJSON(w, 200, `{"data":`+task+`}`)
 			return
 		}
-		body = readBody(r)
-		answered := strings.Contains(body, `"is_approved":`)
-		approval := strings.Contains(body, `"task_open"`)
-		switch {
-		case approval && !answered, strings.Contains(body, `"task_blank"`):
-			writeJSON(w, 422, `{"error":true,"errors":{"is_approved":["The is approved field is required."]}}`)
-		case approval && strings.Contains(body, `"is_approved":true`):
-			writeJSON(w, 200, `{"data":`+gateTasks["task_approved"]+`}`)
-		case approval:
-			writeJSON(w, 200, `{"data":`+gateTasks["task_rejected"]+`}`)
-		case strings.Contains(body, `"task_form"`):
-			writeJSON(w, 422, `{"error":true,"errors":{"taskdata.f1":["Please fill out the required field"]}}`)
-		default:
-			writeJSON(w, 200, `{"data":`+gateTasks["task_plain"]+`}`)
+		api.body = readBody(r)
+		var sent struct {
+			TaskID     string `json:"task_id"`
+			IsApproved *bool  `json:"is_approved"`
 		}
+		if err := json.Unmarshal([]byte(api.body), &sent); err != nil {
+			t.Errorf("body is not JSON: %v", err)
+		}
+		reply := sent.TaskID
+		switch {
+		case reply == "task_open" && sent.IsApproved == nil, reply == "task_blank":
+			writeJSON(w, 422, `{"error":true,"errors":{"is_approved":["The is approved field is required."]}}`)
+			return
+		case reply == "task_form":
+			writeJSON(w, 422, `{"error":true,"errors":{"taskdata.f1":["Please fill out the required field"]}}`)
+			return
+		case reply == "task_open" && *sent.IsApproved:
+			reply = "task_approved"
+		case reply == "task_open":
+			reply = "task_rejected"
+		}
+		writeJSON(w, 200, `{"data":`+gateTasks[reply]+`}`)
 	}))
 	t.Cleanup(srv.Close)
-	return srv, &body
+	api.url = srv.URL
+	return api
 }
 
 func TestTaskCompleteAnswersAnApprovalTask(t *testing.T) {
@@ -209,6 +229,12 @@ func TestTaskCompleteAnswersAnApprovalTask(t *testing.T) {
 		{"reject", []string{"task_open", "--reject"}, 0, `{"task_id":"task_open","is_approved":false}`, "ANSWER\trejected\n"},
 		{"no answer", []string{"task_open"}, 7, `{"task_id":"task_open"}`, needsAnswer},
 		{"both answers", []string{"task_open", "--approve", "--reject"}, 2, "", "--approve and --reject"},
+		{"approve=true", []string{"task_open", "--approve=true"}, 0, `{"task_id":"task_open","is_approved":true}`, "ANSWER\tapproved\n"},
+		{"approve=false", []string{"task_open", "--approve=false"}, 2, "", "pass --reject"},
+		{"reject=false", []string{"task_open", "--reject=false"}, 2, "", "pass --approve"},
+		{"approve=false on an ordinary task", []string{"task_plain", "--approve=false"}, 2, "", "pass --reject"},
+		{"reject=false on an ordinary task", []string{"task_plain", "--reject=false"}, 2, "", "pass --approve"},
+		{"approve and reject=false", []string{"task_open", "--approve", "--reject=false"}, 2, "", "--approve and --reject"},
 		{"ordinary task", []string{"task_plain"}, 0, `{"task_id":"task_plain"}`, "ANSWER\t\n"},
 		{"approve an ordinary task", []string{"task_plain", "--approve"}, 2, "", notApproval},
 		{"reject an ordinary task", []string{"task_plain", "--reject"}, 2, "", notApproval},
@@ -218,14 +244,14 @@ func TestTaskCompleteAnswersAnApprovalTask(t *testing.T) {
 	} {
 		for _, where := range [][]string{{"--process", "run_gate"}, nil} {
 			t.Run(tc.name+strings.Join(where, " "), func(t *testing.T) {
-				srv, body := newCompleteAPI(t)
+				api := newCompleteAPI(t)
 				args := append(append([]string{"--yes", "task", "complete"}, tc.args...), where...)
-				res := run(t, srv.URL, "", args...)
+				res := run(t, api.url, "", args...)
 				if res.code != tc.wantCode {
 					t.Errorf("exit = %d, want %d; stderr=%s", res.code, tc.wantCode, res.stderr)
 				}
-				if *body != tc.wantBody {
-					t.Errorf("sent %q, want %q", *body, tc.wantBody)
+				if api.body != tc.wantBody {
+					t.Errorf("sent %q, want %q", api.body, tc.wantBody)
 				}
 				out := res.stdout
 				if tc.wantCode != 0 {
@@ -243,80 +269,137 @@ func TestTaskCompleteAnswersAnApprovalTask(t *testing.T) {
 // gave an answer is told to give one. The API refuses every answer for
 // task_blank.
 func TestTaskCompleteKeepsOtherErrors(t *testing.T) {
-	srv, _ := newCompleteAPI(t)
+	api := newCompleteAPI(t)
 	for _, args := range [][]string{{"task_form"}, {"task_blank", "--approve"}} {
-		res := run(t, srv.URL, "", append([]string{"--yes", "task", "complete"}, args...)...)
+		res := run(t, api.url, "", append([]string{"--yes", "task", "complete"}, args...)...)
 		if res.code != 7 || strings.Contains(res.stderr, "pass --approve") {
 			t.Errorf("%v: exit = %d, want 7 and no word of --approve; stderr=%s", args, res.code, res.stderr)
 		}
 	}
 }
 
-// An answer has its own permission verb, so a rule that lets a script complete
-// tasks does not let it approve or reject one.
-func TestTaskCompleteAnswerHasItsOwnPermission(t *testing.T) {
+// An answer has its own permission verb. Rules for Task(complete) that hold a
+// command back cover it too, and an allow rule for Task(complete) does not.
+func TestTaskCompleteAnswerPermission(t *testing.T) {
+	const (
+		allow     = `{"permissions":{"allow":["%s"]}}`
+		deny      = `{"permissions":{"defaultMode":"allow","deny":["%s"]}}`
+		ask       = `{"permissions":{"defaultMode":"allow","ask":["%s"]}}`
+		blockHook = `{"permissions":{"defaultMode":"allow"},"hooks":{"PreComplete":[{"matcher":"%s","command":"exit 1"}]}}`
+	)
+	approve, reject, plain := []string{"task_open", "--approve"}, []string{"task_open", "--reject"}, []string{"task_plain"}
 	for _, tc := range []struct {
-		allow    string
-		args     []string
-		wantCode int
+		name, settings, rule string
+		args                 []string
+		wantCode             int
 	}{
-		{"Task(complete)", []string{"task_plain"}, 0},
-		{"Task(complete)", []string{"task_open", "--approve"}, 4},
-		{"Task(complete)", []string{"task_open", "--reject"}, 4},
-		{"Task(approve)", []string{"task_open", "--approve"}, 0},
-		{"Task(approve)", []string{"task_open", "--reject"}, 4},
-		{"Task(reject)", []string{"task_open", "--reject"}, 0},
+		{"allow", allow, "Task(complete)", plain, 0},
+		{"allow", allow, "Task(complete)", approve, 4},
+		{"allow", allow, "Task(complete)", reject, 4},
+		{"allow", allow, "Task(approve)", approve, 0},
+		{"allow", allow, "Task(approve)", reject, 4},
+		{"allow", allow, "Task(reject)", reject, 0},
+		{"deny", deny, "Task(complete)", plain, 4},
+		{"deny", deny, "Task(complete)", approve, 4},
+		{"deny", deny, "Task(complete)", reject, 4},
+		{"deny", deny, "Task(approve)", approve, 4},
+		{"deny", deny, "Task(approve)", reject, 0},
+		{"deny", deny, "Task(approve)", plain, 0},
+		{"ask", ask, "Task(complete)", approve, 4},
+		{"ask", ask, "Task(complete)", reject, 4},
+		{"ask", ask, "Task(reject)", approve, 0},
+		{"blocking hook", blockHook, "Task(complete)", plain, 8},
+		{"blocking hook", blockHook, "Task(complete)", approve, 8},
+		{"blocking hook", blockHook, "Task(complete)", reject, 8},
+		{"blocking hook", blockHook, "Task(reject)", approve, 0},
 	} {
-		t.Run(tc.allow+" "+strings.Join(tc.args, " "), func(t *testing.T) {
-			srv, body := newCompleteAPI(t)
-			settings := `{"permissions":{"allow":["` + tc.allow + `"]}}`
-			res := run(t, srv.URL, "", append([]string{"--settings", settings, "task", "complete"}, tc.args...)...)
+		t.Run(tc.name+" "+tc.rule+" "+strings.Join(tc.args, " "), func(t *testing.T) {
+			api := newCompleteAPI(t)
+			settings := fmt.Sprintf(tc.settings, tc.rule)
+			res := run(t, api.url, "", append([]string{"--settings", settings, "task", "complete"}, tc.args...)...)
 			if res.code != tc.wantCode {
 				t.Errorf("exit = %d, want %d; stderr=%s", res.code, tc.wantCode, res.stderr)
 			}
-			if sent := *body != ""; sent != (tc.wantCode == 0) {
-				t.Errorf("sent %q with exit code %d", *body, res.code)
+			if sent := api.body != ""; sent != (tc.wantCode == 0) {
+				t.Errorf("sent %q with exit code %d", api.body, res.code)
 			}
 		})
 	}
 }
 
-// Hooks see the answer in the payload's args. An ordinary completion has none.
-func TestTaskCompleteHooksGetTheAnswer(t *testing.T) {
+// Permission comes before the read that --approve and --reject need, so a
+// denied caller gets exit code 4 whatever the task is, and no request is made.
+func TestTaskCompleteDeniedAnswerMakesNoRequest(t *testing.T) {
+	const denied = `{"permissions":{"deny":["Task(approve)"]}}`
 	for _, tc := range []struct {
 		name string
 		args []string
-		want any
 	}{
-		{"approve", []string{"task_open", "--approve"}, true},
-		{"reject", []string{"task_open", "--reject"}, false},
-		{"ordinary task", []string{"task_plain"}, nil},
+		{"approval task", []string{"task_open"}},
+		{"ordinary task", []string{"task_plain"}},
+		{"no such task", []string{"task_gone"}},
+		{"dry run", []string{"task_plain", "--dry-run"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, _ := newCompleteAPI(t)
+			api := newCompleteAPI(t)
+			res := run(t, api.url, "", append([]string{"--settings", denied, "--yes", "task", "complete", "--approve"}, tc.args...)...)
+			if res.code != 4 || api.requests != 0 {
+				t.Errorf("exit = %d after %d requests, want 4 after none; stderr=%s", res.code, api.requests, res.stderr)
+			}
+		})
+	}
+}
+
+// Hooks get the caller's own answer. After the request they also learn whether
+// the task is complete, and its answer once the API has one.
+func TestTaskCompleteHookArgs(t *testing.T) {
+	type args = map[string]any
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantPre  args
+		wantPost args
+	}{
+		{"approve", []string{"task_open", "--approve"},
+			args{"caller_answer": "approved"},
+			args{"caller_answer": "approved", "task_complete": true, "is_approved": true}},
+		{"reject", []string{"task_open", "--reject"},
+			args{"caller_answer": "rejected"},
+			args{"caller_answer": "rejected", "task_complete": true, "is_approved": false}},
+		{"others still have to answer", []string{"task_board", "--approve"},
+			args{"caller_answer": "approved"},
+			args{"caller_answer": "approved", "task_complete": false}},
+		{"the last answer, and most people rejected", []string{"task_panel", "--approve"},
+			args{"caller_answer": "approved"},
+			args{"caller_answer": "approved", "task_complete": true, "is_approved": false}},
+		{"ordinary task", []string{"task_plain"}, nil, args{"task_complete": true}},
+		{"ordinary task that others still have to complete", []string{"task_shared"}, nil, args{"task_complete": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newCompleteAPI(t)
 			dir := t.TempDir()
 			hook := func(event string) string {
 				return `"` + event + `":[{"command":"cat > '` + filepath.Join(dir, event) + `'"}]`
 			}
 			settings := `{"hooks":{` + hook("PreComplete") + `,` + hook("PostComplete") + `}}`
-			res := run(t, srv.URL, "", append([]string{"--settings", settings, "--yes", "task", "complete"}, tc.args...)...)
+			res := run(t, api.url, "", append([]string{"--settings", settings, "--yes", "task", "complete"}, tc.args...)...)
 			if res.code != 0 {
 				t.Fatalf("exit = %d, want 0; stderr=%s", res.code, res.stderr)
 			}
-			for _, event := range []string{"PreComplete", "PostComplete"} {
+			for event, want := range map[string]args{"PreComplete": tc.wantPre, "PostComplete": tc.wantPost} {
 				raw, err := os.ReadFile(filepath.Join(dir, event))
 				if err != nil {
 					t.Fatalf("the %s hook did not run: %v", event, err)
 				}
 				var payload struct {
-					ID   string         `json:"id"`
-					Args map[string]any `json:"args"`
+					ID   string `json:"id"`
+					Args args   `json:"args"`
 				}
 				if err := json.Unmarshal(raw, &payload); err != nil {
 					t.Fatalf("%s payload: %v", event, err)
 				}
-				if got := payload.Args["is_approved"]; payload.ID != tc.args[0] || got != tc.want {
-					t.Errorf("%s got is_approved %v for %s, want %v", event, got, payload.ID, tc.want)
+				if payload.ID != tc.args[0] || !reflect.DeepEqual(payload.Args, want) {
+					t.Errorf("%s got args %v for %s, want %v", event, payload.Args, payload.ID, want)
 				}
 			}
 		})

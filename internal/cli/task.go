@@ -158,8 +158,14 @@ func newTaskCompleteCmd() *cobra.Command {
 An approval task needs your answer: pass --approve or --reject. For any other
 task these flags are refused.
 
-Permission rules check an answer as Task(approve) or Task(reject). A rule for
-Task(complete) covers neither.`,
+Permission rules check an answer as Task(approve) or Task(reject). Deny rules,
+ask rules and hook matchers for Task(complete) apply to an answer too, and allow
+rules for Task(complete) do not.
+
+PreComplete and PostComplete hooks get your answer in their JSON input, as
+args.caller_answer, "approved" or "rejected". PostComplete also gets
+args.task_complete, which is false while other people still have to complete the
+task, and args.is_approved, the answer of the whole task once it has one.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, true)
@@ -178,20 +184,27 @@ Task(complete) covers neither.`,
 			}
 
 			verb := "complete"
-			payload := hooks.Payload{Resource: "task", ID: taskID}
+			payload := hooks.Payload{Resource: "task", ID: taskID, Args: map[string]any{}}
+			if isApproved != nil {
+				answer := answerRejected
+				verb = "reject"
+				if *isApproved {
+					answer = answerApproved
+					verb = "approve"
+				}
+				payload.Args["caller_answer"] = answer
+			}
+			if err := ctx.CheckPermission("Task", verb); err != nil {
+				return err
+			}
 			if isApproved != nil {
 				// The API completes a task of another type whatever the answer is,
 				// so a rejection would let it through.
 				if err := requireApprovalTask(cmd, ctx, org, process, taskID); err != nil {
 					return err
 				}
-				verb = "reject"
-				if *isApproved {
-					verb = "approve"
-				}
-				payload.Args = map[string]any{"is_approved": *isApproved}
 			}
-			if err := ctx.Guard("Task", verb, hooks.PreComplete, payload); err != nil {
+			if err := ctx.FirePre(hooks.PreComplete, payload, "Task", verb); err != nil {
 				return err
 			}
 			if ctx.DryRun {
@@ -220,6 +233,12 @@ Task(complete) covers neither.`,
 			if err != nil {
 				return err
 			}
+			// When everyone assigned has to complete the task, it can still be open
+			// now, and its answer can differ from the caller's.
+			payload.Args["task_complete"] = taskIsComplete(*task)
+			if answer := taskAnswer(*task); answer == answerApproved || answer == answerRejected {
+				payload.Args["is_approved"] = answer == answerApproved
+			}
 			ctx.FirePost(hooks.PostComplete, payload, "Task", verb)
 			return ctx.RenderItem(taskListColumns, taskRow(*task), task)
 		},
@@ -235,10 +254,15 @@ Task(complete) covers neither.`,
 func answerFlags(cmd *cobra.Command) (*bool, error) {
 	approve, _ := cmd.Flags().GetBool("approve")
 	reject, _ := cmd.Flags().GetBool("reject")
+	approveGiven, rejectGiven := cmd.Flags().Changed("approve"), cmd.Flags().Changed("reject")
 	switch {
-	case approve && reject:
+	case approveGiven && rejectGiven:
 		return nil, &UsageError{Msg: "task complete takes one of --approve and --reject"}
-	case approve || reject:
+	case approveGiven && !approve:
+		return nil, &UsageError{Msg: "--approve=false is not an answer. To reject the task, pass --reject"}
+	case rejectGiven && !reject:
+		return nil, &UsageError{Msg: "--reject=false is not an answer. To approve the task, pass --approve"}
+	case approveGiven || rejectGiven:
 		return &approve, nil
 	}
 	return nil, nil

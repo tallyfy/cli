@@ -1,5 +1,5 @@
-// Package permissions implements the Resource(verb)[@org] rule engine that
-// gates every CLI command (spec §6.5).
+// Package permissions implements the Resource(verb)[@org] rule engine for the
+// CLI commands that work with Tallyfy data (spec §6.5).
 //
 // Rule grammar (EBNF):
 //
@@ -18,6 +18,9 @@
 //  6. otherwise                                 -> defaultMode
 //
 // In non-interactive contexts the CLI resolves Ask to Deny unless --yes.
+//
+// Task(approve) and Task(reject) answer an approval task, which completes it.
+// Deny and ask rules for Task(complete) match them too. Allow rules do not.
 //
 // THIS FILE IS THE FROZEN CONTRACT consumed by internal/cli.
 package permissions
