@@ -29,7 +29,8 @@ type EffectiveEntry struct {
 
 // Get returns the resolved value for a dotted settings key. List values
 // render as JSON arrays; booleans as "true"/"false". The second return is
-// false for unknown keys.
+// false for unknown keys. A variable under "env." is known when a settings file
+// sets it, also when it waits for trust and has no value yet.
 func Get(r *Resolved, key string) (string, bool) {
 	switch key {
 	case "org":
@@ -83,7 +84,8 @@ func Get(r *Resolved, key string) (string, bool) {
 	}
 	if name, ok := strings.CutPrefix(key, "env."); ok && name != "" {
 		v, present := r.Env[name]
-		return v, present
+		_, waits := r.HeldValue(key)
+		return v, present || waits
 	}
 	return "", false
 }

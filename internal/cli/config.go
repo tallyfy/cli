@@ -46,19 +46,15 @@ such a value in a script.`,
 				return err
 			}
 			key := args[0]
-			var held []config.SourceInfo
-			for _, h := range ctx.Cfg.Held {
-				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
-					held = append(held, h)
-				}
-			}
 			val, ok := config.Get(ctx.Cfg, key)
-			if !ok && len(held) == 0 {
+			if !ok {
 				return &UsageError{Msg: "unknown setting " + key + " (run `tallyfy config list`)"}
 			}
 			ctx.Printf("%s\n", printable(val))
-			for _, h := range held {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, h.File)
+			for _, h := range ctx.Cfg.Held {
+				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, h.File)
+				}
 			}
 			return nil
 		},

@@ -69,7 +69,12 @@ func orgUseCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "use <id>",
 		Short: "Set the active organization",
-		Args:  cobra.ExactArgs(1),
+		Long: `Set the active organization for commands that name none with --org.
+
+An "org" in a settings file wins over this choice. When the project you are in
+names another org, the choice has no effect in this folder. While that org waits
+for ` + "`tallyfy trust`" + `, the command says so.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, true)
 			if err != nil {
@@ -104,6 +109,9 @@ func orgUseCmd() *cobra.Command {
 				return err
 			}
 			ctx.Infof("active organization set to %s\n", id)
+			if held, waits := ctx.Cfg.HeldValue("org"); waits && held.Value != id {
+				ctx.Infof("note: this choice has no effect in this folder: %s sets org to %q, which waits for trust. Pass --org to choose another one here\n", held.File, held.Value)
+			}
 			return nil
 		},
 	}

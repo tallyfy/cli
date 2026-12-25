@@ -801,3 +801,50 @@ func TestCommandsAtOnceKeepEveryEntry(t *testing.T) {
 		t.Errorf("org current = %q, want org_test; stderr=%s", res.stdout, res.stderr)
 	}
 }
+
+// `config get` knows the keys that have a value, and not the groups they are in.
+// Whether something in the group waits for trust makes no difference.
+func TestConfigGetOfAGroupIsUnknown(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "settings.json", `{"permissions":{"allow":["Tag(list)"]},"mcp":{"enabledServers":["a"]},"auth":{"apiKeyHelper":"true"},"hooks":{"PreLaunch":[{"command":"true"}]}}`)
+	check := func(when string) {
+		t.Helper()
+		for _, key := range []string{"permissions", "mcp", "auth", "hooks.PreLaunch"} {
+			res := ws.run(t, nil, "config", "get", key)
+			if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "unknown setting "+key+" ") {
+				t.Errorf("%s: config get %s: exit = %d, stdout = %q, want 2 and nothing; stderr=%s", when, key, res.code, res.stdout, res.stderr)
+			}
+		}
+	}
+	check("not trusted")
+	ws.trust(t)
+	check("trusted")
+}
+
+// While the project names another org, and that one waits for trust, `org use`
+// says that its choice does not count here.
+func TestOrgUseSaysWhenItHasNoEffectHere(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	ws := newWorkspace(t)
+	const line = "this choice has no effect in this folder"
+	use := func(project string) result {
+		t.Helper()
+		writeFile(t, ws.dir, "settings.json", fmt.Sprintf(`{"org":%q}`, project))
+		res := runBinary(t, ws.dir, ws.env("TALLYFY_API_TOKEN="+e2eToken), "--yes", "--base-url", srv.URL, "org", "use", "org_test")
+		if res.code != 0 || !strings.Contains(res.stderr, "active organization set to org_test\n") {
+			t.Errorf("the project names %s: exit = %d, want 0 and the new org; stderr=%s", project, res.code, res.stderr)
+		}
+		return res
+	}
+	res := use("org_ws")
+	if !strings.Contains(res.stderr, line) || !strings.Contains(res.stderr, `settings.json sets org to "org_ws"`) || !strings.Contains(res.stderr, "--org") {
+		t.Errorf("no word about the project's org: %s", res.stderr)
+	}
+	if res := use("org_test"); strings.Contains(res.stderr, line) {
+		t.Errorf("the project names the same org, but stderr=%s", res.stderr)
+	}
+	if help := runBinary(t, ws.dir, ws.env(), "org", "use", "--help"); !strings.Contains(help.stdout, "the choice has no effect in this folder") {
+		t.Errorf("the help does not say it: %s", help.stdout)
+	}
+}
