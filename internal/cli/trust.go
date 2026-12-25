@@ -21,7 +21,9 @@ your requests go. The CLI ignores these until you trust the workspace:
 
   hooks               run a command before or after an action
   auth.apiKeyHelper   runs a command that supplies the API token
+  env                 environment variables for those commands
   baseUrl             the address that requests and your token are sent to
+  telemetry           sends usage data to an address
 
 This holds for .tallyfy/settings.json and .tallyfy/settings.local.json. When
 the CLI ignores one of them, it says so on stderr. The same settings always

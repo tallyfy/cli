@@ -552,9 +552,11 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		}
 	}
 
-	for _, k := range sortedKeys(s.Env) {
-		r.Env[k] = s.Env[k]
-		tr.setScalar("env."+k, s.Env[k], ly.scope, ly.file)
+	if len(s.Env) > 0 && !held("env") {
+		for _, k := range sortedKeys(s.Env) {
+			r.Env[k] = s.Env[k]
+			tr.setScalar("env."+k, s.Env[k], ly.scope, ly.file)
+		}
 	}
 
 	if s.Auth != nil {
@@ -583,7 +585,7 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		}
 	}
 
-	if s.Telemetry != nil {
+	if s.Telemetry != nil && !held("telemetry") {
 		if s.Telemetry.Enabled != nil {
 			r.TelemetryEnabled = *s.Telemetry.Enabled
 			tr.setScalar("telemetry.enabled", strconv.FormatBool(r.TelemetryEnabled), ly.scope, ly.file)

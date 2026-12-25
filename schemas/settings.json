@@ -92,7 +92,7 @@
     "env": {
       "type": "object",
       "additionalProperties": { "type": "string" },
-      "description": "Environment variables injected into hook and helper subprocesses."
+      "description": "Environment variables injected into hook and helper subprocesses. In a project or local file they apply only after `tallyfy trust`."
     },
     "auth": {
       "type": "object",
@@ -116,7 +116,7 @@
     "telemetry": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS.",
+      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS. In a project or local file it applies only after `tallyfy trust`.",
       "properties": {
         "enabled": { "type": "boolean", "default": false },
         "endpoint": { "type": "string", "format": "uri" }

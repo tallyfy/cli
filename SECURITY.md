@@ -33,7 +33,9 @@ A project's `.tallyfy/` folder can come from someone else, for example with a re
 
 - `hooks`, which run a command before or after an action
 - `auth.apiKeyHelper`, which runs a command that supplies the API token
+- `env`, the environment variables for those commands
 - `baseUrl`, the address that requests and your token are sent to
+- `telemetry`, which sends usage data to an address
 
 This holds for `.tallyfy/settings.json` and `.tallyfy/settings.local.json`. When the CLI ignores one of them, it says so on stderr. The same settings always apply from your user settings (`~/.tallyfy/settings.json`) and from managed settings. So do the `--base-url` flag and the `TALLYFY_BASE_URL` environment variable. The other project settings, such as `org`, `output` and `permissions`, apply without trust.
 

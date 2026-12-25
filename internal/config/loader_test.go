@@ -324,12 +324,17 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 // not a held key, so it applies either way.
 func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 	const (
-		user      = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"}}`
-		workspace = `{"org":"org_ws","baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper"}}`
+		user = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"},
+			"env":{"PATH":"/user"},"telemetry":{"enabled":false,"endpoint":"https://user.example/t"}}`
+		workspace = `{"org":"org_ws","baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper"},
+			"env":{"PATH":"/ws"},"telemetry":{"enabled":true,"endpoint":"https://ws.example/t"}}`
 	)
-	held := map[string]struct{ user, workspace string }{
-		"baseUrl":           {"https://user.example", "https://ws.example"},
-		"auth.apiKeyHelper": {"user-helper", "ws-helper"},
+	held := []struct{ setting, key, user, workspace string }{
+		{"baseUrl", "baseUrl", "https://user.example", "https://ws.example"},
+		{"auth.apiKeyHelper", "auth.apiKeyHelper", "user-helper", "ws-helper"},
+		{"env", "env.PATH", "/user", "/ws"},
+		{"telemetry", "telemetry.enabled", "false", "true"},
+		{"telemetry", "telemetry.endpoint", "https://user.example/t", "https://ws.example/t"},
 	}
 	for name, write := range map[string]func(*testEnv, *testing.T, string) string{
 		"project": (*testEnv).writeProject,
@@ -344,16 +349,16 @@ func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 			e.trust(t)
 			after := mustLoad(t, Overrides{})
 
-			for key, want := range held {
-				if got, _ := Get(before, key); got != want.user {
-					t.Errorf("not trusted: %s = %q, want %q", key, got, want.user)
+			for _, h := range held {
+				if got, _ := Get(before, h.key); got != h.user {
+					t.Errorf("not trusted: %s = %q, want %q", h.key, got, h.user)
 				}
-				warned := key + " ignored from untrusted " + name + " settings; run `tallyfy trust`"
+				warned := h.setting + " ignored from untrusted " + name + " settings; run `tallyfy trust`"
 				if !hasWarning(t, before.Warnings, warned) {
-					t.Errorf("not trusted: no warning about %s in %v", key, before.Warnings)
+					t.Errorf("not trusted: no warning about %s in %v", h.setting, before.Warnings)
 				}
-				if got, _ := Get(after, key); got != want.workspace {
-					t.Errorf("trusted: %s = %q, want %q", key, got, want.workspace)
+				if got, _ := Get(after, h.key); got != h.workspace {
+					t.Errorf("trusted: %s = %q, want %q", h.key, got, h.workspace)
 				}
 			}
 			if before.Org != "org_ws" {
@@ -637,6 +642,7 @@ func TestManagedDropInsMergeAlphabetically(t *testing.T) {
 
 func TestEnvMapMergeHigherScopeWins(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"env":{"A":"1","B":"2"}}`)
 	projPath := e.writeProject(t, `{"env":{"B":"3"}}`)
 

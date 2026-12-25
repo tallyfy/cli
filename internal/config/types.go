@@ -52,8 +52,8 @@ func (s Scope) String() string {
 
 // FromWorkspace reports whether the scope is read from the project folder.
 // Its files may have arrived with a cloned repository, so settings that run a
-// command or change where a request goes wait for `tallyfy trust`: hooks,
-// auth.apiKeyHelper and baseUrl.
+// command or change where a request goes wait for `tallyfy trust`: hooks, env,
+// auth.apiKeyHelper, baseUrl and telemetry.
 func (s Scope) FromWorkspace() bool {
 	return s == ScopeProject || s == ScopeLocal
 }
@@ -161,7 +161,7 @@ type Resolved struct {
 
 	Hooks map[string][]Hook // event name -> hooks (scope-stamped, all scopes merged)
 
-	Env map[string]string // injected into hook/helper subprocesses
+	Env map[string]string // injected into hook/helper subprocesses. Never from an untrusted workspace.
 
 	AuthLoginMethod  string
 	APIKeyHelper     string // command line; empty if unset. Never from an untrusted workspace.
