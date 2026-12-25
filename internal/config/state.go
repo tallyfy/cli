@@ -47,7 +47,8 @@ func LoadState() (*State, error) {
 }
 
 // SaveState writes state.json atomically (temp file + rename) with 0600
-// permissions, creating ~/.tallyfy (0700) as needed.
+// permissions, creating ~/.tallyfy (0700) as needed. To change what is there,
+// use UpdateState.
 func SaveState(s *State) error {
 	p, err := statePath()
 	if err != nil {
@@ -58,6 +59,31 @@ func SaveState(s *State) error {
 		return err
 	}
 	return writeFileAtomic(p, append(data, '\n'), 0o600)
+}
+
+// UpdateState changes state.json. change gets the state that is in the file now
+// and reports whether it changed it. Commands that run at the same time take
+// turns, so that none of them undoes the change of another.
+func UpdateState(change func(*State) bool) error {
+	// With nothing to change there is nothing to lock or write, so this also
+	// works where the home folder cannot be written to.
+	if st, err := LoadState(); err != nil || !change(st) {
+		return err
+	}
+	p, err := statePath()
+	if err != nil {
+		return err
+	}
+	unlock, err := lockFile(p)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := LoadState()
+	if err != nil || !change(st) {
+		return err
+	}
+	return SaveState(st)
 }
 
 // writeFileAtomic writes data to path via a same-directory temp file followed

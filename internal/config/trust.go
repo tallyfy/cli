@@ -73,12 +73,13 @@ func TrustWorkspace(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	st, err := LoadState()
-	if err != nil || st.trusts(dir) {
-		return err
-	}
-	st.TrustedWorkspaces = append(st.TrustedWorkspaces, dir)
-	return SaveState(st)
+	return UpdateState(func(st *State) bool {
+		if st.trusts(dir) {
+			return false
+		}
+		st.TrustedWorkspaces = append(st.TrustedWorkspaces, dir)
+		return true
+	})
 }
 
 // UntrustWorkspace removes projectDir from state.json, also when an earlier
@@ -92,18 +93,13 @@ func UntrustWorkspace(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	st, err := LoadState()
-	if err != nil {
-		return err
-	}
-	before := len(st.TrustedWorkspaces)
-	st.TrustedWorkspaces = slices.DeleteFunc(st.TrustedWorkspaces, func(entry string) bool {
-		return entry == projectDir || namesDir(entry, dir)
+	return UpdateState(func(st *State) bool {
+		before := len(st.TrustedWorkspaces)
+		st.TrustedWorkspaces = slices.DeleteFunc(st.TrustedWorkspaces, func(entry string) bool {
+			return entry == projectDir || namesDir(entry, dir)
+		})
+		return len(st.TrustedWorkspaces) < before
 	})
-	if len(st.TrustedWorkspaces) == before {
-		return nil
-	}
-	return SaveState(st)
 }
 
 // withoutTrust returns the part of a workspace's settings that applies before

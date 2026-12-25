@@ -95,12 +95,12 @@ func orgUseCmd() *cobra.Command {
 			if !found {
 				return &UsageError{Msg: "you do not belong to organization " + id + " (run `tallyfy org list`)"}
 			}
-			state, err := config.LoadState()
+			err = config.UpdateState(func(st *config.State) bool {
+				changed := st.CurrentOrg != id
+				st.CurrentOrg = id
+				return changed
+			})
 			if err != nil {
-				return err
-			}
-			state.CurrentOrg = id
-			if err := config.SaveState(state); err != nil {
 				return err
 			}
 			ctx.Infof("active organization set to %s\n", id)

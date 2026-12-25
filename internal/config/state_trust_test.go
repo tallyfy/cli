@@ -1,11 +1,14 @@
 package config
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestStateSaveLoadRoundTrip(t *testing.T) {
@@ -264,5 +267,99 @@ func TestWorkspaceTrustedCorruptStateFailsClosed(t *testing.T) {
 	writeFileT(t, filepath.Join(e.home, ".tallyfy", "state.json"), `{ broken`)
 	if trusted, err := WorkspaceTrusted(e.project); trusted || err == nil || !strings.Contains(err.Error(), "cannot read your trust list") {
 		t.Errorf("corrupt state: trusted = %t, err = %v, want false and an error that says why", trusted, err)
+	}
+}
+
+// Changes at the same time each read the whole file and write it back. All of
+// them are in it afterwards.
+func TestStateKeepsChangesMadeAtOnce(t *testing.T) {
+	e := setupTestEnv(t)
+	const each = 12
+	folder := func(name string, i int) string {
+		dir := filepath.Join(filepath.Dir(e.home), fmt.Sprint(name, i))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	var stay, leave []string
+	for i := range each {
+		stay, leave = append(stay, folder("stay", i)), append(leave, folder("leave", i))
+		if err := TrustWorkspace(leave[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	do := func(change func() error) {
+		wg.Go(func() {
+			if err := change(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	for i := range each {
+		do(func() error { return TrustWorkspace(stay[i]) })
+		do(func() error { return UntrustWorkspace(leave[i]) })
+	}
+	do(func() error {
+		return UpdateState(func(st *State) bool { st.CurrentOrg = "org_new"; return true })
+	})
+	wg.Wait()
+
+	for i := range each {
+		if !trusts(stay[i]) || trusts(leave[i]) {
+			t.Errorf("round %d: trusted folder %t, removed folder %t, want true and false", i, trusts(stay[i]), trusts(leave[i]))
+		}
+	}
+	st, err := LoadState()
+	if err != nil || len(st.TrustedWorkspaces) != each || st.CurrentOrg != "org_new" {
+		t.Errorf("state = %+v (%v), want %d folders and org_new", st, err, each)
+	}
+	if left, err := filepath.Glob(filepath.Join(e.home, ".tallyfy", "*lock*")); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %q (%v)", left, err)
+	}
+}
+
+// A change waits while another command holds the lock. A lock that a command
+// left behind when it was killed counts for nothing.
+func TestStateLock(t *testing.T) {
+	e := setupTestEnv(t)
+	lock := writeFileT(t, filepath.Join(e.home, ".tallyfy", "state.json.lock"), "")
+	const held = 300 * time.Millisecond
+	start := time.Now()
+	time.AfterFunc(held, func() { _ = os.Remove(lock) })
+	if err := TrustWorkspace(e.project); err != nil || time.Since(start) < held {
+		t.Errorf("done after %s (%v), want a wait of %s for the other command", time.Since(start), err, held)
+	}
+
+	writeFileT(t, lock, "")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := UntrustWorkspace(e.project); err != nil || trusts(e.project) {
+		t.Errorf("an old lock is in the way: %v", err)
+	}
+	if _, err := os.Stat(lock); err == nil {
+		t.Error("the old lock is still there")
+	}
+}
+
+// Nothing to change needs no lock and no write, so it also works where the home
+// folder cannot be written to.
+func TestTrustAgainWritesNothing(t *testing.T) {
+	e := setupTestEnv(t)
+	e.trust(t)
+	dir := filepath.Join(e.home, ".tallyfy")
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // G302: the folder is made read-only on purpose
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: puts the usual mode back
+	if err := TrustWorkspace(e.project); err != nil {
+		t.Errorf("trusting a trusted folder: %v", err)
+	}
+	if err := UntrustWorkspace(e.home); err != nil {
+		t.Errorf("removing trust that was never given: %v", err)
 	}
 }

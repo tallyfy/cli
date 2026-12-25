@@ -766,3 +766,38 @@ func TestDisabledMCPServerIsOff(t *testing.T) {
 	ws.trust(t)
 	check("trusted", 0)
 }
+
+// Commands that run at the same time each read state.json, change it and write
+// it back. None of them loses what another one wrote.
+func TestCommandsAtOnceKeepEveryEntry(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	ws := newWorkspace(t)
+	const projects = 8
+	var wg sync.WaitGroup
+	for i := range projects {
+		project := filepath.Join(ws.dir, fmt.Sprint("project", i))
+		writeFile(t, project, "settings.json", `{}`)
+		wg.Go(func() {
+			if res := runBinary(t, project, ws.env(), "trust"); res.code != 0 {
+				t.Errorf("trust: exit = %d; stderr=%s", res.code, res.stderr)
+			}
+		})
+	}
+	wg.Go(func() {
+		if res := runBinary(t, ws.dir, ws.env("TALLYFY_API_TOKEN="+e2eToken), "--yes", "--base-url", srv.URL, "org", "use", "org_test"); res.code != 0 {
+			t.Errorf("org use: exit = %d; stderr=%s", res.code, res.stderr)
+		}
+	})
+	wg.Wait()
+
+	for i := range projects {
+		res := runBinary(t, filepath.Join(ws.dir, fmt.Sprint("project", i)), ws.env(), "trust", "status", "-o", "json")
+		if !strings.Contains(res.stdout, `"trusted": true`) {
+			t.Errorf("project%d is not trusted after all: %s", i, res.stdout)
+		}
+	}
+	if res := runBinary(t, ws.dir, ws.env(), "org", "current"); res.stdout != "org_test\n" {
+		t.Errorf("org current = %q, want org_test; stderr=%s", res.stdout, res.stderr)
+	}
+}
