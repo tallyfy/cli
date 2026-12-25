@@ -676,18 +676,13 @@ func appendRules(dst *[]Rule, raws []string, key string, ly layer, tr *sourceTra
 	}
 }
 
-// appendStrings merges list values: append in scope order, de-dup preserving
-// the first occurrence.
+// appendStrings merges list values: append in scope order, de-dup on the text.
 func appendStrings(dst *[]string, in []string, key string, ly layer, tr *sourceTracker) {
 	for _, v := range in {
-		dup := false
-		for _, ex := range *dst {
-			if ex == v {
-				dup = true
-				break
-			}
-		}
-		if dup {
+		if slices.Contains(*dst, v) {
+			i := slices.IndexFunc(tr.lists, func(s SourceInfo) bool { return s.Key == key && s.Value == v })
+			first := tr.lists[i].Scope // unlike a rule or a hook, a string has no scope of its own
+			tr.repeat(key, v, &first, ly)
 			continue
 		}
 		*dst = append(*dst, v)
@@ -731,7 +726,7 @@ func (t *sourceTracker) addList(key, value string, scope Scope, file string) {
 	t.lists = append(t.lists, SourceInfo{Key: key, Value: value, Scope: scope, File: file})
 }
 
-// repeat handles a rule or hook that ly lists and an earlier layer, *first,
+// repeat handles a list entry that ly has and an earlier layer, *first,
 // already did. The entry stays where it is and keeps its first scope, with two
 // exceptions. Managed settings take it over, so that it counts as managed. Any
 // other settings from outside the project folder take it over from the project

@@ -856,6 +856,14 @@ func TestRepeatedEntryScope(t *testing.T) {
 			}
 			return out
 		}},
+		{"mcp.enabledServers", "tallyfy", `{"mcp":{"enabledServers":["tallyfy"]}}`, func(r *Resolved) (out []Scope) {
+			for _, s := range r.Sources { // a name has no scope of its own
+				if s.Key == "mcp.enabledServers" {
+					out = append(out, s.Scope)
+				}
+			}
+			return out
+		}},
 	}
 	for _, en := range entries {
 		for _, trusted := range []bool{false, true} {
@@ -890,6 +898,40 @@ func TestRepeatedEntryScope(t *testing.T) {
 				managed := e.writeManaged(t, "managed-settings.json", en.json)
 				check(Overrides{}, ScopeManaged, managed)
 			})
+		}
+	}
+}
+
+// An address waits for trust only when the client would send requests somewhere
+// else with it. A slash at the end makes no difference, and an empty address is
+// the default one.
+func TestSameBaseURLDoesNotWait(t *testing.T) {
+	const byDefault, other = "https://api.tallyfy.com", "https://other.example"
+	for _, tc := range []struct {
+		own, workspace string // own is "" when the user sets none
+		waits          bool
+	}{
+		{"", byDefault, false},
+		{"", byDefault + "/", false},
+		{"", "", false},
+		{"", other, true},
+		{other + "/", other, false},
+		{other, other + "//", false},
+		{other, "", true},
+		{other, byDefault, true},
+	} {
+		e := setupTestEnv(t)
+		if tc.own != "" {
+			e.writeUser(t, fmt.Sprintf(`{"baseUrl":%q}`, tc.own))
+		}
+		e.writeProject(t, fmt.Sprintf(`{"baseUrl":%q}`, tc.workspace))
+		r := mustLoad(t, Overrides{})
+		held, waits := r.HeldValue("baseUrl")
+		if waits != tc.waits || waits && held.Value != tc.workspace {
+			t.Errorf("own %q, workspace %q: waits = %t (%q), want %t", tc.own, tc.workspace, waits, held.Value, tc.waits)
+		}
+		if err := r.StopIfHeld("baseUrl", "pass --base-url"); (err != nil) != tc.waits {
+			t.Errorf("own %q, workspace %q: a command that needs it gets %v", tc.own, tc.workspace, err)
 		}
 	}
 }

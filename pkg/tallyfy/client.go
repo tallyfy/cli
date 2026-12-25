@@ -37,9 +37,7 @@ var defaultRetry = RetryConfig{
 // with a 60s timeout (http.DefaultClient is never mutated). A negative
 // MaxRetries disables retries entirely.
 func New(opts Options) *Client {
-	if opts.BaseURL == "" {
-		opts.BaseURL = DefaultBaseURL
-	}
+	opts.BaseURL = EffectiveBaseURL(opts.BaseURL)
 	switch {
 	case opts.MaxRetries == 0:
 		opts.MaxRetries = defaultRetry.MaxRetries
@@ -51,6 +49,16 @@ func New(opts Options) *Client {
 		hc = &http.Client{Timeout: defaultTimeout}
 	}
 	return &Client{opts: opts, hc: hc}
+}
+
+// EffectiveBaseURL returns the address that a Client with this BaseURL sends its
+// requests to: DefaultBaseURL for "", and the same address without its slashes at
+// the end for any other.
+func EffectiveBaseURL(baseURL string) string {
+	if baseURL == "" {
+		return DefaultBaseURL
+	}
+	return strings.TrimRight(baseURL, "/")
 }
 
 // Unwrap exposes the wrapped *APIError to errors.As/errors.Is chains.
@@ -99,7 +107,7 @@ func marshalBody(body any) ([]byte, error) {
 // the same bytes), the raw body bytes, and the mapped error for non-2xx.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte) (*http.Response, []byte, error) {
 	cleanPath := strings.TrimLeft(path, "/")
-	u := strings.TrimRight(c.opts.BaseURL, "/") + "/" + cleanPath
+	u := c.opts.BaseURL + "/" + cleanPath
 	if len(query) > 0 {
 		u += "?" + query.Encode()
 	}

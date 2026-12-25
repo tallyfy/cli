@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
 // lstat is os.Lstat. A test replaces it to see which paths are looked up.
@@ -146,12 +148,21 @@ func heldValues(now, all *Resolved) []SourceInfo {
 	var held []SourceInfo
 	for _, s := range all.Sources {
 		value, known := Get(now, s.Key)
-		inForce := known && value == s.Value || slices.Contains(now.Sources, s)
+		inForce := known && sameValue(s.Key, value, s.Value) || slices.Contains(now.Sources, s)
 		if s.Scope.FromWorkspace() && !inForce && !all.overruled(s.Key) {
 			held = append(held, s)
 		}
 	}
 	return held
+}
+
+// sameValue reports whether two values of key do the same. Two addresses do when
+// the client sends requests to the same place with them.
+func sameValue(key, a, b string) bool {
+	if key == "baseUrl" {
+		a, b = tallyfy.EffectiveBaseURL(a), tallyfy.EffectiveBaseURL(b)
+	}
+	return a == b
 }
 
 // overruled reports whether managed settings decide key alone, so that the
