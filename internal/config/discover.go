@@ -16,8 +16,12 @@ var (
 	managedDirs = defaultManagedDirs
 )
 
+// systemDir holds the managed settings on Linux and macOS. It is a variable
+// because the tests in test/e2e build a binary with another folder.
+var systemDir = "/etc/tallyfy"
+
 // defaultManagedDirs returns the OS system paths searched for managed
-// settings: /etc/tallyfy (Linux/macOS) or %ProgramData%\Tallyfy (Windows).
+// settings: systemDir (Linux/macOS) or %ProgramData%\Tallyfy (Windows).
 func defaultManagedDirs() []string {
 	if runtime.GOOS == "windows" {
 		pd := os.Getenv("ProgramData")
@@ -26,7 +30,7 @@ func defaultManagedDirs() []string {
 		}
 		return []string{filepath.Join(pd, "Tallyfy")}
 	}
-	return []string{"/etc/tallyfy"}
+	return []string{systemDir}
 }
 
 // userSettingsPath returns ~/.tallyfy/settings.json, or "" when the home

@@ -98,6 +98,11 @@ func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
+	// `tallyfy update` starts in every version. It is the way to one that the
+	// managed settings allow.
+	if err := config.VersionGate(cfg, version.Version); err != nil && cmd.CommandPath() != "tallyfy update" {
+		return nil, err
+	}
 	if warn {
 		for _, w := range cfg.Warnings {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)

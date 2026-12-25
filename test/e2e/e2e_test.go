@@ -201,7 +201,12 @@ func run(t *testing.T, baseURL, token string, args ...string) result {
 // environment and wins over it.
 func runBinary(t *testing.T, dir string, env []string, args ...string) result {
 	t.Helper()
-	cmd := exec.Command(binPath, args...)
+	return runProgram(t, binPath, dir, env, args...)
+}
+
+func runProgram(t *testing.T, bin, dir string, env []string, args ...string) result {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "TALLYFY_NO_UPDATE_CHECK=1"), env...)
 	var out, errb strings.Builder

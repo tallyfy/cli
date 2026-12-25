@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
 
+	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/update"
 	"github.com/tallyfy/cli/internal/version"
 )
@@ -21,7 +23,8 @@ func init() {
 
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
-directed to ` + "`brew upgrade`" + ` instead.`,
+directed to ` + "`brew upgrade`" + ` instead. A release outside the version limits of
+your organization's managed settings is not installed.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				ctx, err := NewContext(cmd, false)
@@ -51,6 +54,10 @@ directed to ` + "`brew upgrade`" + ` instead.`,
 						[]string{res.Current, res.Latest, res.Channel, "true"}, res)
 				}
 
+				// A version outside the managed limits would not start.
+				if err := config.VersionGate(ctx.Cfg, res.Latest); err != nil {
+					return fmt.Errorf("not updated: %w", err)
+				}
 				ctx.Infof("updating tallyfy %s -> %s...\n", res.Current, res.Latest)
 				if err := update.Apply(cmd.Context(), res, os.Stderr); err != nil {
 					return err

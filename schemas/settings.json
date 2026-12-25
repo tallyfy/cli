@@ -142,11 +142,11 @@
     },
     "requiredMinimumVersion": {
       "type": "string",
-      "description": "Managed scope only: refuse to run below this version."
+      "description": "Managed scope only: the CLI refuses to run below this version. Only `tallyfy update`, `version`, `help` and `completion` still run."
     },
     "requiredMaximumVersion": {
       "type": "string",
-      "description": "Managed scope only: refuse to run above this version."
+      "description": "Managed scope only: the CLI refuses to run above this version. Only `tallyfy update`, `version`, `help` and `completion` still run, and `tallyfy update` installs no release above it."
     },
     "allowedMcpServers": {
       "type": "array",
