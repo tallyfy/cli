@@ -137,6 +137,8 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
 }
 ```
 
+Some settings in a project's `.tallyfy/` folder can run a command or change where your requests go. The CLI ignores these until you run `tallyfy trust` in that project. [SECURITY.md](SECURITY.md) lists them.
+
 The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. When you are stuck:
 
 ```sh

@@ -27,9 +27,19 @@ tallyfy update
 - On machines without a keychain (for example, a headless Linux box with no libsecret or D-Bus), the CLI falls back to an AES-256-GCM encrypted file at `~/.tallyfy/credentials.enc`, with its key stored `0600` alongside. This protects against a casual read of the file, not against an attacker who already controls your account. Prefer a real keychain, or supply the token through `TALLYFY_API_TOKEN` or an `apiKeyHelper` script backed by a secret manager.
 - Tokens are never written to a settings file, and they are redacted in `--verbose` output and telemetry.
 
-## Code execution from configuration
+## Settings that wait for trust
 
-`apiKeyHelper` scripts and hook commands execute code. To prevent a cloned repository from running attacker-supplied scripts, the CLI honors them only from trusted scopes (user, local, and managed settings). A committed project `.tallyfy/settings.json` cannot execute a helper or a hook until you explicitly run `tallyfy trust` for that workspace. HTTP hooks must additionally pass a configured host allowlist, which is re-checked on every redirect hop.
+A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Some of its settings can run a command or change where your requests go. The CLI ignores these until you run `tallyfy trust` in that workspace:
+
+- `hooks`, which run a command before or after an action
+- `auth.apiKeyHelper`, which runs a command that supplies the API token
+- `baseUrl`, the address that requests and your token are sent to
+
+This holds for `.tallyfy/settings.json` and `.tallyfy/settings.local.json`. When the CLI ignores one of them, it says so on stderr. The same settings always apply from your user settings (`~/.tallyfy/settings.json`) and from managed settings. So do the `--base-url` flag and the `TALLYFY_BASE_URL` environment variable. The other project settings, such as `org`, `output` and `permissions`, apply without trust.
+
+Trust belongs to the folder. The workspace stays trusted when its files change later, so look at the `.tallyfy/` folder after you pull a change to it. `tallyfy trust remove` takes the trust away.
+
+HTTP hooks must additionally pass a configured host allowlist, which is re-checked on every redirect hop.
 
 ## Unsigned binaries
 

@@ -14,7 +14,7 @@
     "baseUrl": {
       "type": "string",
       "format": "uri",
-      "description": "API base URL. Defaults to https://api.tallyfy.com.",
+      "description": "API base URL. Defaults to https://api.tallyfy.com. In a project or local file it applies only after `tallyfy trust`.",
       "default": "https://api.tallyfy.com"
     },
     "output": {
@@ -67,7 +67,7 @@
     },
     "hooks": {
       "type": "object",
-      "description": "Lifecycle hooks keyed by event name (PreLaunch, PostComplete, PreDelete, and so on). Hooks merge across scopes and run only from trusted scopes.",
+      "description": "Lifecycle hooks keyed by event name (PreLaunch, PostComplete, PreDelete, and so on). Hooks merge across scopes. Hooks from a project or local file run only after `tallyfy trust`.",
       "additionalProperties": {
         "type": "array",
         "items": {
@@ -105,7 +105,7 @@
         },
         "apiKeyHelper": {
           "type": "string",
-          "description": "Path to a script that prints a token on stdout. Honored only from user, local, and managed scopes (or a trusted project)."
+          "description": "Path to a script that prints a token on stdout. In a project or local file it applies only after `tallyfy trust`."
         },
         "forceOrg": {
           "type": "string",

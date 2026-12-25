@@ -159,37 +159,52 @@ func TestPostHookNonZeroOnlyWarns(t *testing.T) {
 	}
 }
 
-func TestProjectScopeHookSkippedWhenUntrusted(t *testing.T) {
+func TestWorkspaceHooksWaitForTrust(t *testing.T) {
 	skipIfWindows(t)
-	marker := filepath.Join(t.TempDir(), "marker")
-	cmd := writeScript(t, "touch '"+marker+"'")
-	h := []config.Hook{{Command: cmd, Scope: config.ScopeProject}}
+	for _, scope := range []config.Scope{config.ScopeProject, config.ScopeLocal} {
+		t.Run(scope.String(), func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "marker")
+			cmd := writeScript(t, "touch '"+marker+"'")
+			h := []config.Hook{{Command: cmd, Scope: scope}}
 
-	warns, err := NewRunner(Options{WorkspaceTrusted: false}).Fire(PreLaunch, h, testPayload())
-	if err != nil {
-		t.Fatalf("Fire: %v", err)
-	}
-	want := "skipping project-scope hook (workspace not trusted; run `tallyfy trust`)"
-	if len(warns) != 1 || warns[0] != want {
-		t.Errorf("warnings = %v, want exactly [%q]", warns, want)
-	}
-	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-		t.Error("project-scope hook executed in an untrusted workspace")
+			warns, err := NewRunner(Options{WorkspaceTrusted: false}).Fire(PreLaunch, h, testPayload())
+			if err != nil {
+				t.Fatalf("Fire: %v", err)
+			}
+			want := "skipping " + scope.String() + "-scope hook (workspace not trusted; run `tallyfy trust`)"
+			if len(warns) != 1 || warns[0] != want {
+				t.Errorf("not trusted: warnings = %v, want exactly [%q]", warns, want)
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Error("not trusted: the hook ran")
+			}
+
+			warns, err = NewRunner(Options{WorkspaceTrusted: true}).Fire(PreLaunch, h, testPayload())
+			if err != nil || len(warns) != 0 {
+				t.Fatalf("Fire: err=%v warns=%v", err, warns)
+			}
+			if _, statErr := os.Stat(marker); statErr != nil {
+				t.Error("trusted: the hook did not run")
+			}
+		})
 	}
 }
 
-func TestProjectScopeHookRunsWhenTrusted(t *testing.T) {
+// Hooks that do not come from the project folder never wait for trust.
+func TestOtherHooksRunWithoutTrust(t *testing.T) {
 	skipIfWindows(t)
-	marker := filepath.Join(t.TempDir(), "marker")
-	cmd := writeScript(t, "touch '"+marker+"'")
-	h := []config.Hook{{Command: cmd, Scope: config.ScopeProject}}
-
-	warns, err := NewRunner(Options{WorkspaceTrusted: true}).Fire(PreLaunch, h, testPayload())
-	if err != nil || len(warns) != 0 {
-		t.Fatalf("Fire: err=%v warns=%v", err, warns)
-	}
-	if _, statErr := os.Stat(marker); statErr != nil {
-		t.Error("project-scope hook did not run in a trusted workspace")
+	for _, scope := range []config.Scope{config.ScopeUser, config.ScopeFlags, config.ScopeManaged} {
+		t.Run(scope.String(), func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "marker")
+			h := []config.Hook{{Command: writeScript(t, "touch '"+marker+"'"), Scope: scope}}
+			warns, err := NewRunner(Options{WorkspaceTrusted: false}).Fire(PreLaunch, h, testPayload())
+			if err != nil || len(warns) != 0 {
+				t.Fatalf("Fire: err=%v warns=%v", err, warns)
+			}
+			if _, statErr := os.Stat(marker); statErr != nil {
+				t.Error("the hook did not run")
+			}
+		})
 	}
 }
 

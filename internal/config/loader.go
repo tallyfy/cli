@@ -26,8 +26,8 @@ type layer struct {
 	scope Scope
 	file  string // absolute path, "(--settings inline)", or "(flag)"
 	s     *Settings
-	// trusted reports workspace trust; only consulted for ScopeProject
-	// (gates auth.apiKeyHelper).
+	// trusted reports workspace trust; only consulted for the scopes read from
+	// the project folder (Scope.FromWorkspace).
 	trusted bool
 }
 
@@ -75,7 +75,7 @@ func Load(o Overrides) (*Resolved, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := applyLayer(r, layer{scope: ScopeLocal, file: lc, s: s}, tr, &warnings); err != nil {
+		if err := applyLayer(r, layer{scope: ScopeLocal, file: lc, s: s, trusted: trusted}, tr, &warnings); err != nil {
 			return nil, err
 		}
 	}
@@ -480,12 +480,22 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 			"%s: %q is a managed-only setting; ignored at %s scope", ly.file, key, ly.scope))
 		return true
 	}
+	// held warns and reports true when key comes from the project folder and
+	// the workspace is not trusted yet.
+	held := func(key string) bool {
+		if ly.trusted || !ly.scope.FromWorkspace() {
+			return false
+		}
+		*warnings = append(*warnings, fmt.Sprintf(
+			"%s: %s ignored from untrusted %s settings; run `tallyfy trust` to allow it", ly.file, key, ly.scope))
+		return true
+	}
 
 	if s.Org != nil {
 		r.Org = *s.Org
 		tr.setScalar("org", r.Org, ly.scope, ly.file)
 	}
-	if s.BaseURL != nil {
+	if s.BaseURL != nil && !held("baseUrl") {
 		r.BaseURL = *s.BaseURL
 		tr.setScalar("baseUrl", r.BaseURL, ly.scope, ly.file)
 	}
@@ -557,15 +567,11 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 					"%s: invalid auth.loginMethod %q (valid: token, oauth); entry ignored", ly.file, *s.Auth.LoginMethod))
 			}
 		}
-		if s.Auth.APIKeyHelper != nil {
-			switch {
-			case ly.scope == ScopeProject && !ly.trusted:
+		if s.Auth.APIKeyHelper != nil && !held("auth.apiKeyHelper") {
+			if ly.scope == ScopeFlags {
 				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: auth.apiKeyHelper ignored from untrusted project settings; run `tallyfy trust` to allow project-scoped helpers", ly.file))
-			case ly.scope == ScopeFlags:
-				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: auth.apiKeyHelper is honored from user, local, trusted-project, and managed scopes only; ignored", ly.file))
-			default:
+					"%s: auth.apiKeyHelper is honored from user and managed settings, and from project and local settings in a trusted workspace; ignored", ly.file))
+			} else {
 				r.APIKeyHelper = *s.Auth.APIKeyHelper
 				r.APIKeyHelperFrom = ly.scope
 				tr.setScalar("auth.apiKeyHelper", r.APIKeyHelper, ly.scope, ly.file)

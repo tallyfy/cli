@@ -31,8 +31,8 @@ func NewResolver() Resolver {
 //
 //  1. --api-key flag
 //  2. TALLYFY_API_TOKEN environment variable
-//  3. auth.apiKeyHelper script (trusted scopes only; the config loader
-//     guarantees cfg.APIKeyHelper never originates from project scope)
+//  3. auth.apiKeyHelper script (the config loader guarantees that
+//     cfg.APIKeyHelper never comes from an untrusted workspace)
 //  4. token stored by `tallyfy login` (keychain / encrypted-file store)
 //  5. none -> ErrNoCredential (CLI maps it to exit 3)
 //

@@ -7,9 +7,10 @@
 // advisory: non-zero logs a warning. HTTP hooks POST the same JSON; a non-2xx
 // blocks Pre* events. HTTP hook URLs must pass the allowlist.
 //
-// Security: hooks execute only from trusted scopes (user/local/managed) unless
-// the workspace has been explicitly trusted via `tallyfy trust` - a committed
-// .tallyfy/settings.json from a cloned repo must never execute code.
+// Security: hooks from user and managed settings and from --settings always
+// run. Hooks from a project's .tallyfy/settings.json and settings.local.json
+// run only after the workspace is trusted via `tallyfy trust`, because both
+// files may have arrived with a cloned repository.
 //
 // THIS FILE IS THE FROZEN CONTRACT consumed by internal/cli.
 package hooks
@@ -75,7 +76,7 @@ type Options struct {
 	// "*.suffix" patterns). Empty = HTTP hooks disabled with a warning.
 	AllowedHTTPHosts []string
 	// WorkspaceTrusted reports whether the current project dir was trusted
-	// via `tallyfy trust` (enables project-scope hooks).
+	// via `tallyfy trust` (enables project- and local-scope hooks).
 	WorkspaceTrusted bool
 	// Timeout per hook execution (default 30s).
 	Timeout time.Duration

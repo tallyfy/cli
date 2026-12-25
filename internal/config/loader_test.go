@@ -71,6 +71,13 @@ func (e *testEnv) writeManaged(t *testing.T, name, content string) string {
 	return writeFileT(t, filepath.Join(e.managed, name), content)
 }
 
+func (e *testEnv) trust(t *testing.T) {
+	t.Helper()
+	if err := TrustWorkspace(e.project); err != nil {
+		t.Fatalf("TrustWorkspace: %v", err)
+	}
+}
+
 func mustLoad(t *testing.T, o Overrides) *Resolved {
 	t.Helper()
 	r, err := Load(o)
@@ -106,6 +113,7 @@ func TestScalarPrecedenceAcrossScopes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := setupTestEnv(t)
+			e.trust(t)
 			if tc.user {
 				e.writeUser(t, `{"baseUrl":"https://user.example"}`)
 			}
@@ -257,9 +265,7 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 	t.Run("project trusted honored", func(t *testing.T) {
 		e := setupTestEnv(t)
 		e.writeProject(t, `{"auth":{"apiKeyHelper":"/bin/project-helper"}}`)
-		if err := TrustWorkspace(e.project); err != nil {
-			t.Fatalf("TrustWorkspace: %v", err)
-		}
+		e.trust(t)
 		r := mustLoad(t, Overrides{})
 		if r.APIKeyHelper != "/bin/project-helper" {
 			t.Errorf("APIKeyHelper = %q, want /bin/project-helper", r.APIKeyHelper)
@@ -281,9 +287,10 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 		}
 	})
 
-	t.Run("local honored even in untrusted project", func(t *testing.T) {
+	t.Run("local trusted honored", func(t *testing.T) {
 		e := setupTestEnv(t)
 		e.writeLocal(t, `{"auth":{"apiKeyHelper":"/bin/local-helper"}}`)
+		e.trust(t)
 		r := mustLoad(t, Overrides{})
 		if r.APIKeyHelper != "/bin/local-helper" || r.APIKeyHelperFrom != ScopeLocal {
 			t.Errorf("APIKeyHelper = %q from %v, want /bin/local-helper from local", r.APIKeyHelper, r.APIKeyHelperFrom)
@@ -310,6 +317,53 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 			t.Errorf("APIKeyHelper = %q from %v, want /bin/managed-helper from managed", r.APIKeyHelper, r.APIKeyHelperFrom)
 		}
 	})
+}
+
+// Until the workspace is trusted, a held key keeps the user's value and the
+// load warns about it, whichever of the two workspace files sets it. org is
+// not a held key, so it applies either way.
+func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
+	const (
+		user      = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"}}`
+		workspace = `{"org":"org_ws","baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper"}}`
+	)
+	held := map[string]struct{ user, workspace string }{
+		"baseUrl":           {"https://user.example", "https://ws.example"},
+		"auth.apiKeyHelper": {"user-helper", "ws-helper"},
+	}
+	for name, write := range map[string]func(*testEnv, *testing.T, string) string{
+		"project": (*testEnv).writeProject,
+		"local":   (*testEnv).writeLocal,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setupTestEnv(t)
+			e.writeUser(t, user)
+			write(e, t, workspace)
+
+			before := mustLoad(t, Overrides{})
+			e.trust(t)
+			after := mustLoad(t, Overrides{})
+
+			for key, want := range held {
+				if got, _ := Get(before, key); got != want.user {
+					t.Errorf("not trusted: %s = %q, want %q", key, got, want.user)
+				}
+				warned := key + " ignored from untrusted " + name + " settings; run `tallyfy trust`"
+				if !hasWarning(t, before.Warnings, warned) {
+					t.Errorf("not trusted: no warning about %s in %v", key, before.Warnings)
+				}
+				if got, _ := Get(after, key); got != want.workspace {
+					t.Errorf("trusted: %s = %q, want %q", key, got, want.workspace)
+				}
+			}
+			if before.Org != "org_ws" {
+				t.Errorf("not trusted: org = %q, want org_ws", before.Org)
+			}
+			if len(after.Warnings) != 0 {
+				t.Errorf("trusted: unexpected warnings %v", after.Warnings)
+			}
+		})
+	}
 }
 
 func TestInlineSettingsBeatsLocalLosesToManaged(t *testing.T) {
@@ -527,6 +581,7 @@ func TestOutputValidation(t *testing.T) {
 
 func TestSourcesShadowedKeyShowsWinningScope(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"baseUrl":"https://user.example"}`)
 	projPath := e.writeProject(t, `{"baseUrl":"https://project.example"}`)
 

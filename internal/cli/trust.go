@@ -12,12 +12,23 @@ func init() {
 	register(func(root *cobra.Command) {
 		cmd := &cobra.Command{
 			Use:   "trust",
-			Short: "Trust this workspace so its project hooks may run",
+			Short: "Trust this workspace so all of its settings apply",
 			Long: `Mark the current workspace as trusted.
 
-Project- and local-scope hooks (` + "`.tallyfy/settings.json`" + `) run only in a
-trusted workspace. This prevents a cloned repository from executing commands
-on your machine just because you ran a tallyfy command inside it.
+A workspace's .tallyfy folder can come from someone else, for example with a
+repository you cloned. Some of its settings can run a command or change where
+your requests go. The CLI ignores these until you trust the workspace:
+
+  hooks               run a command before or after an action
+  auth.apiKeyHelper   runs a command that supplies the API token
+  baseUrl             the address that requests and your token are sent to
+
+This holds for .tallyfy/settings.json and .tallyfy/settings.local.json. When
+the CLI ignores one of them, it says so on stderr. The same settings always
+apply from your own ~/.tallyfy/settings.json and from managed settings.
+
+Look at the .tallyfy folder before you trust it. The workspace stays trusted
+when its files change later.
 
   tallyfy trust           # trust the current workspace
   tallyfy trust status    # is the current workspace trusted?

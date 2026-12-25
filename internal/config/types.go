@@ -50,6 +50,14 @@ func (s Scope) String() string {
 	return "unknown"
 }
 
+// FromWorkspace reports whether the scope is read from the project folder.
+// Its files may have arrived with a cloned repository, so settings that run a
+// command or change where a request goes wait for `tallyfy trust`: hooks,
+// auth.apiKeyHelper and baseUrl.
+func (s Scope) FromWorkspace() bool {
+	return s == ScopeProject || s == ScopeLocal
+}
+
 // Settings is the raw JSON shape of a settings file at any scope. Pointer
 // fields distinguish "absent" from "zero" so the merge is precise.
 type Settings struct {
@@ -96,14 +104,15 @@ type Hook struct {
 	Type    string `json:"type,omitempty"`    // "exec" | "http"
 	URL     string `json:"url,omitempty"`     // http hooks
 	// Scope is stamped by the loader (not part of the file format) so the
-	// hooks runner can enforce trusted-scope execution rules.
+	// hooks runner can hold project and local hooks until the workspace is
+	// trusted.
 	Scope Scope `json:"-"`
 }
 
 // AuthBlock configures authentication behavior.
 type AuthBlock struct {
 	LoginMethod  *string `json:"loginMethod,omitempty"`  // "token" (v1); "oauth" reserved
-	APIKeyHelper *string `json:"apiKeyHelper,omitempty"` // honored from user/local/managed scopes ONLY
+	APIKeyHelper *string `json:"apiKeyHelper,omitempty"` // user or managed scope, or project/local in a trusted workspace
 	ForceOrg     *string `json:"forceOrg,omitempty"`     // managed scope only
 }
 
@@ -155,7 +164,7 @@ type Resolved struct {
 	Env map[string]string // injected into hook/helper subprocesses
 
 	AuthLoginMethod  string
-	APIKeyHelper     string // path; empty if unset. Loader guarantees trusted-scope origin.
+	APIKeyHelper     string // command line; empty if unset. Never from an untrusted workspace.
 	APIKeyHelperFrom Scope
 	ForceOrg         string // managed only; overrides Org when set
 

@@ -198,12 +198,18 @@ func runIn(t *testing.T, dir, baseURL, token string, args ...string) result {
 		"--org", "org_test",
 		"--no-input",
 	}, args...)
-	cmd := exec.Command(binPath, full...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"TALLYFY_NO_UPDATE_CHECK=1",
+	return runBinary(t, dir, []string{
 		"TALLYFY_API_TOKEN=", // force the flag path, not a stray env token
-	)
+	}, full...)
+}
+
+// runBinary starts the binary in dir with exactly these args. env is added to
+// the test's own environment and wins over it.
+func runBinary(t *testing.T, dir string, env []string, args ...string) result {
+	t.Helper()
+	cmd := exec.Command(binPath, args...)
+	cmd.Dir = dir
+	cmd.Env = append(append(os.Environ(), "TALLYFY_NO_UPDATE_CHECK=1"), env...)
 	var out, errb strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
