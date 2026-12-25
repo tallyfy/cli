@@ -96,8 +96,10 @@ type ListOptions struct {
 // --- Core resource models -------------------------------------------------
 //
 // Field sets are intentionally lean: the columns the CLI renders plus the
-// identifiers automation needs. Raw JSON is always available via -o json,
-// which re-serializes the API payload untouched. Shapes verified against the
+// identifiers automation needs. A command that shows one item often keeps the
+// API payload, and -o json then prints it unchanged. A list, or a command that
+// renders one of these structs, prints only the fields declared here, so a
+// field that scripts need has to be added. Shapes verified against the
 // live Swagger 2.0 spec (temporary/tallyfy-cli-build/swagger/) and the
 // api-support reference scripts.
 
@@ -185,7 +187,7 @@ type Task struct {
 	TaskType    string          `json:"task_type"`
 	CreatedAt   string          `json:"created_at"`
 
-	// IsApproved is the answer of an approval task: null until it is completed.
+	// IsApproved is the answer of an approval task: null until there is one.
 	// The status is "completed" for either answer.
 	IsApproved *bool `json:"is_approved"`
 	// Who completed the task: a member's user ID or a guest's email address.

@@ -1,6 +1,7 @@
 package tallyfy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -48,6 +49,17 @@ func (e *APIError) Category() ErrorCategory {
 	default:
 		return CategoryGeneric
 	}
+}
+
+// RefusedField reports whether the API refused the request because of field.
+// It lists such reasons as {"errors": {"<field>": [...]}}.
+func (e *APIError) RefusedField(field string) bool {
+	var body struct {
+		Errors map[string]json.RawMessage `json:"errors"`
+	}
+	_ = json.Unmarshal(e.Body, &body)
+	_, refused := body.Errors[field]
+	return refused
 }
 
 // RateLimitError wraps an APIError once the retry budget is exhausted.

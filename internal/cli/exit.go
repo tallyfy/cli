@@ -22,7 +22,7 @@ const (
 	ExitValidation  = 7
 	ExitHookBlocked = 8
 	ExitBulkPartial = 9
-	ExitRejected    = 10
+	ExitNotApproved = 10
 )
 
 // PermissionDeniedError is returned when the permission engine blocks a
@@ -51,14 +51,18 @@ func (e *BulkPartialError) Error() string {
 	return "bulk operation partially failed"
 }
 
-// TaskRejectedError is returned when the approval task a command waited for
-// was rejected (exit 10).
-type TaskRejectedError struct {
-	Task string // the title or ID the user asked for
-	By   string // "user <id>" or "guest <email>"; empty when the API does not say
+// NotApprovedError is returned when the approval task a command waited for
+// ended without an approval (exit 10).
+type NotApprovedError struct {
+	Task   string // the title or ID the user asked for
+	Answer string // answerRejected or answerNone
+	By     string // who rejected the task, see taskCompleter
 }
 
-func (e *TaskRejectedError) Error() string {
+func (e *NotApprovedError) Error() string {
+	if e.Answer == answerNone {
+		return fmt.Sprintf("task %q is complete, but no approval answer is stored", e.Task)
+	}
 	msg := fmt.Sprintf("task %q was rejected", e.Task)
 	if e.By != "" {
 		msg += " by " + e.By
@@ -96,9 +100,9 @@ func exitCodeFor(err error) int {
 	if errors.As(err, &bp) {
 		return ExitBulkPartial
 	}
-	var tr *TaskRejectedError
-	if errors.As(err, &tr) {
-		return ExitRejected
+	var na *NotApprovedError
+	if errors.As(err, &na) {
+		return ExitNotApproved
 	}
 	switch tallyfy.CategoryOf(err) {
 	case tallyfy.CategoryAuth:

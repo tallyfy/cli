@@ -377,7 +377,7 @@ func TestTaskAnswer(t *testing.T) {
 	}{
 		{name: "approved", task: tallyfy.Task{TaskType: "approval", Status: "completed", IsApproved: &yes}, want: answerApproved},
 		{name: "rejected", task: tallyfy.Task{TaskType: "approval", Status: "completed", IsApproved: &no}, want: answerRejected},
-		{name: "completed with no stored answer counts as rejected", task: tallyfy.Task{TaskType: "approval", Status: "completed"}, want: answerRejected},
+		{name: "completed with no stored answer", task: tallyfy.Task{TaskType: "approval", Status: "completed"}, want: "none"},
 		{name: "not completed yet", task: tallyfy.Task{TaskType: "approval", Status: "in-progress"}, want: ""},
 		{name: "ordinary task", task: tallyfy.Task{TaskType: "task", Status: "completed"}, want: ""},
 		{name: "expired task is not a rejection", task: tallyfy.Task{TaskType: "expiring", Status: "completed", IsApproved: &no}, want: ""},

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -32,8 +33,9 @@ Tasks live inside a process (run) or stand alone as one-off tasks. The
 ` + "`task wait`" + ` subcommand blocks until a named task completes and is the
 building block for CI/CD approval gates.
 
-For an approval task the ANSWER column says approved or rejected. The STATUS
-column says completed for both.`,
+Once an approval task is completed, the ANSWER column says approved or
+rejected, or none when no answer is stored. The STATUS column says completed
+for all three.`,
 	}
 	cmd.AddCommand(
 		newTaskListCmd(),
@@ -151,7 +153,11 @@ func newTaskCompleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "complete <taskID>",
 		Short: "Mark a task complete",
-		Args:  cobra.ExactArgs(1),
+		Long: `Mark a task complete.
+
+An approval task needs your answer: pass --approve or --reject. Other tasks
+need neither.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, true)
 			if err != nil {
@@ -163,25 +169,37 @@ func newTaskCompleteCmd() *cobra.Command {
 			}
 			taskID := args[0]
 			process, _ := cmd.Flags().GetString("process")
+			isApproved, err := answerFlags(cmd)
+			if err != nil {
+				return err
+			}
 
 			payload := hooks.Payload{Resource: "task", ID: taskID}
 			if err := ctx.Guard("Task", "complete", hooks.PreComplete, payload); err != nil {
 				return err
 			}
 			if ctx.DryRun {
+				body := "task_id:" + taskID
+				if isApproved != nil {
+					body += fmt.Sprintf(", is_approved:%t", *isApproved)
+				}
 				if process != "" {
-					ctx.DryRunf("POST /organizations/%s/runs/%s/completed-tasks {task_id:%s}", org, process, taskID)
+					ctx.DryRunf("POST /organizations/%s/runs/%s/completed-tasks {%s}", org, process, body)
 				} else {
-					ctx.DryRunf("POST /organizations/%s/completed-tasks {task_id:%s}", org, taskID)
+					ctx.DryRunf("POST /organizations/%s/completed-tasks {%s}", org, body)
 				}
 				return nil
 			}
 
 			var task *tallyfy.Task
 			if process != "" {
-				task, err = ctx.API.CompleteTask(cmd.Context(), org, process, taskID)
+				task, err = ctx.API.CompleteTask(cmd.Context(), org, process, taskID, isApproved)
 			} else {
-				task, err = ctx.API.CompleteOrgTask(cmd.Context(), org, taskID)
+				task, err = ctx.API.CompleteOrgTask(cmd.Context(), org, taskID, isApproved)
+			}
+			var apiErr *tallyfy.APIError
+			if errors.As(err, &apiErr) && apiErr.RefusedField("is_approved") {
+				return fmt.Errorf("task %s is an approval task: pass --approve or --reject (%w)", taskID, err)
 			}
 			if err != nil {
 				return err
@@ -191,7 +209,23 @@ func newTaskCompleteCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().String("process", "", "process (run) ID; completes an in-run task")
+	cmd.Flags().Bool("approve", false, "answer an approval task with Approve")
+	cmd.Flags().Bool("reject", false, "answer an approval task with Reject")
 	return cmd
+}
+
+// answerFlags reads --approve and --reject. It returns nil when the user gave
+// neither.
+func answerFlags(cmd *cobra.Command) (*bool, error) {
+	approve, _ := cmd.Flags().GetBool("approve")
+	reject, _ := cmd.Flags().GetBool("reject")
+	switch {
+	case approve && reject:
+		return nil, &UsageError{Msg: "task complete takes one of --approve and --reject"}
+	case approve || reject:
+		return &approve, nil
+	}
+	return nil, nil
 }
 
 func newTaskReopenCmd() *cobra.Command {
@@ -366,11 +400,13 @@ func newTaskWaitCmd() *cobra.Command {
 		Long: `Poll a process until the named task completes.
 
 Exits 0 the moment the task is complete, or 1 when --timeout elapses first.
-If the task is an approval task and the answer is Reject, it exits 10 and
-says who rejected it when the API gives that.
+An approval task passes only when it was approved. If it ended without an
+approval, the command exits 10. For a rejection it says who rejected the task,
+unless several people had to answer or the API does not say. A completed task
+with no stored answer also exits 10, and the message says that.
 
 Designed for headless pipelines: it never prompts, writes progress to stderr,
-and writes the final task to stdout, also after a rejection. --task matches an
+and writes the final task to stdout, also with exit code 10. --task matches an
 exact task ID or an exact task title (case-insensitive).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -423,8 +459,8 @@ exact task ID or an exact task title (case-insensitive).`,
 					if err := ctx.RenderItem(taskListColumns, taskRow(task), task); err != nil {
 						return err
 					}
-					if taskAnswer(task) == answerRejected {
-						return &TaskRejectedError{Task: sel, By: taskCompleter(task)}
+					if answer := taskAnswer(task); answer == answerRejected || answer == answerNone {
+						return &NotApprovedError{Task: sel, Answer: answer, By: taskCompleter(task)}
 					}
 					ctx.Infof("task %q is complete\n", sel)
 					return nil
@@ -504,20 +540,23 @@ func taskIsComplete(t tallyfy.Task) bool {
 	return false
 }
 
-// The two answers of an approval task, in the API's own words.
+// What a completed approval task can have for an answer.
 const (
 	answerApproved = "approved"
 	answerRejected = "rejected"
+	answerNone     = "none" // the API stored no answer
 )
 
 // taskAnswer returns the answer of a completed approval task, and "" for any
-// other task. A completed approval task with no stored answer counts as
-// rejected, as it does in the API's own process totals.
+// other task.
 func taskAnswer(t tallyfy.Task) string {
 	if t.TaskType != "approval" || !taskIsComplete(t) {
 		return ""
 	}
-	if t.IsApproved != nil && *t.IsApproved {
+	switch {
+	case t.IsApproved == nil:
+		return answerNone
+	case *t.IsApproved:
 		return answerApproved
 	}
 	return answerRejected
