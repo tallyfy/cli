@@ -179,13 +179,20 @@ func (e *NotTrustedError) Error() string {
 		e.Held.File, e.Held.Key, e.Held.Value, e.Instead)
 }
 
+// HeldValue returns the workspace's value for key, if it waits for trust.
+func (r *Resolved) HeldValue(key string) (held SourceInfo, waits bool) {
+	i := slices.IndexFunc(r.Held, func(s SourceInfo) bool { return s.Key == key })
+	if i < 0 {
+		return SourceInfo{}, false
+	}
+	return r.Held[i], true
+}
+
 // StopIfHeld returns a *NotTrustedError when the workspace's value for key
 // waits for trust.
 func (r *Resolved) StopIfHeld(key, instead string) error {
-	for _, h := range r.Held {
-		if h.Key == key {
-			return &NotTrustedError{Held: h, Instead: instead, Why: r.TrustErr}
-		}
+	if held, waits := r.HeldValue(key); waits {
+		return &NotTrustedError{Held: held, Instead: instead, Why: r.TrustErr}
 	}
 	return nil
 }

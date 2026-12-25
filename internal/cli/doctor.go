@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -62,7 +63,8 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	checks = append(checks, doctorCheck{"configuration", cfgStatus, cfgDetail})
 
 	// 2. Base URL.
-	checks = append(checks, doctorCheck{"base URL", "ok", ctx.Cfg.BaseURL})
+	baseURL, held := ctx.RequireBaseURL()
+	checks = append(checks, valueCheck("base URL", baseURL, held))
 
 	// 3. Credential + 4. API identity.
 	cred, resolveErr := auth.NewResolver().Resolve(ctx.Cfg, apiKey)
@@ -85,10 +87,10 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	}
 
 	// 5. Active organization.
-	if ctx.Org == "" {
-		checks = append(checks, doctorCheck{"active org", "warn", "none set (pass --org or run `tallyfy org use <id>`)"})
+	if held := ctx.StopIfOrgHeld(); ctx.Org != "" || held != nil {
+		checks = append(checks, valueCheck("active org", cmp.Or(ctx.Org, "none"), held))
 	} else {
-		checks = append(checks, doctorCheck{"active org", "ok", ctx.Org})
+		checks = append(checks, doctorCheck{"active org", "warn", "none set (pass --org or run `tallyfy org use <id>`)"})
 	}
 
 	// 6. Permission rules parse.
@@ -117,6 +119,15 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	checks = append(checks, trust)
 
 	return checks
+}
+
+// valueCheck reports the user's own value. It is a warning when held says that
+// the workspace names another one, which waits for trust.
+func valueCheck(name, value string, held error) doctorCheck {
+	if held != nil {
+		return doctorCheck{name, "warn", value + ". " + held.Error()}
+	}
+	return doctorCheck{name, "ok", value}
 }
 
 func countInvalidRules(cfg *config.Resolved) int {

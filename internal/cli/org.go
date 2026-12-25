@@ -17,7 +17,11 @@ func init() {
 target by default.
 
 The active org is stored in state.json and used whenever --org is not passed
-and no "org" setting is configured. Managed policy (forceOrg) overrides it.`,
+and no "org" setting is configured. Managed policy (forceOrg) overrides it.
+
+When the project you are in names another org and you have not trusted that
+project, no org is active. ` + "`org list`" + ` then marks the project's org as waiting
+for trust, and ` + "`org current`" + ` stops with exit code 2.`,
 		}
 		cmd.AddCommand(orgListCmd(), orgUseCmd(), orgCurrentCmd())
 		root.AddCommand(cmd)
@@ -42,17 +46,16 @@ func orgListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			current := ctx.Org
+			active := map[string]string{ctx.Org: "*"}
+			if held, waits := ctx.Cfg.HeldValue("org"); waits {
+				active = map[string]string{held.Value: "waits for trust"}
+			}
 			cols := []string{"ACTIVE", "ID", "NAME", "CREATED"}
 			rows := make([][]string, 0, len(orgs))
 			items := make([]any, 0, len(orgs))
 			for i := range orgs {
 				o := orgs[i]
-				marker := ""
-				if o.ID == current {
-					marker = "*"
-				}
-				rows = append(rows, []string{marker, o.ID, truncate(o.Name, 50), o.CreatedAt})
+				rows = append(rows, []string{active[o.ID], o.ID, truncate(o.Name, 50), o.CreatedAt})
 				items = append(items, o)
 			}
 			return ctx.RenderList(cols, rows, items)
@@ -114,6 +117,9 @@ func orgCurrentCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, false)
 			if err != nil {
+				return err
+			}
+			if err := ctx.StopIfOrgHeld(); err != nil {
 				return err
 			}
 			if ctx.Org == "" {

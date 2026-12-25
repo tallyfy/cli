@@ -165,10 +165,16 @@ func (c *Context) RequireBaseURL() (string, error) {
 	return c.Cfg.BaseURL, c.Cfg.StopIfHeld("baseUrl", "pass --base-url or set "+config.EnvBaseURL)
 }
 
+// StopIfOrgHeld errors when the workspace names another org than the user's,
+// and that one waits for trust.
+func (c *Context) StopIfOrgHeld() error {
+	return c.Cfg.StopIfHeld("org", "pass --org")
+}
+
 // RequireOrg errors with a helpful message when no org context exists, or when
 // the workspace names another org that waits for trust.
 func (c *Context) RequireOrg() (string, error) {
-	if err := c.Cfg.StopIfHeld("org", "pass --org"); err != nil {
+	if err := c.StopIfOrgHeld(); err != nil {
 		return "", err
 	}
 	if c.Org == "" {

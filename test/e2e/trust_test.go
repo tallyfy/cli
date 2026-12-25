@@ -277,6 +277,7 @@ func TestWorkspaceOrgWaitsForTrust(t *testing.T) {
 			writeFile(t, ws.home, "state.json", `{"current_org":"org_user"}`)
 			wantStop(t, run(create...), "org", "--org")
 			check("not trusted", "")
+			wantStop(t, run("org", "current"), "org", "--org")
 
 			run("whoami")
 			check("a command that acts in no org", "/me")
@@ -308,8 +309,10 @@ func TestHeldValuesStopNoOtherCommand(t *testing.T) {
 		if res.code != 0 {
 			t.Errorf("%q: exit = %d, want 0; stderr=%s", args, res.code, res.stderr)
 		}
-		if args[0] == "doctor" && !strings.Contains(res.stdout, "sets auth.apiKeyHelper") {
-			t.Errorf("doctor does not say that auth.apiKeyHelper waits for trust: %s", res.stdout)
+		for _, key := range []string{"auth.apiKeyHelper", "baseUrl", "org"} {
+			if args[0] == "doctor" && !strings.Contains(res.stdout, "sets "+key+" to ") {
+				t.Errorf("doctor does not say that %s waits for trust: %s", key, res.stdout)
+			}
 		}
 	}
 	if got := proxy.take(); len(got) != 0 {
@@ -566,6 +569,73 @@ func TestNoHomeFolderSaysWhyNothingIsTrusted(t *testing.T) {
 	res := runBinary(t, ws.dir, ws.env("HOME=", "TALLYFY_API_TOKEN="+e2eToken), "--org", "org_flag", "--base-url", listener.URL, "--yes", "tag", "create", "--title", "x")
 	if got := listener.take(); res.code != 0 || len(got) != 1 {
 		t.Errorf("with both flags: exit = %d, requests = %q, want 0 and one; stderr=%s", res.code, got, res.stderr)
+	}
+}
+
+// Permission rules can name an org, so a raw request waits for the right one
+// too. It stops before any rule is read: exit code 4 would mean that a rule
+// blocked it.
+func TestRawRequestWaitsForTheOrg(t *testing.T) {
+	listener := newRequestLog(t, 200)
+	ws := newWorkspace(t)
+	writeFile(t, ws.home, "settings.json", `{"permissions":{"defaultMode":"allow","deny":["Api(request)@org_ws"]}}`)
+	writeFile(t, ws.home, "state.json", `{"current_org":"org_user"}`)
+	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws"}`)
+	api := func(more ...string) result {
+		args := append([]string{"--base-url", listener.URL, "--api-key", e2eToken}, more...)
+		return runBinary(t, ws.dir, ws.env(), append(args, "api", "GET", "me")...)
+	}
+	wantStop(t, api(), "org", "--org")
+	wantStop(t, api("--settings", `{"permissions":{"deny":["Api(request)"]}}`), "org", "--org")
+	if got := listener.take(); len(got) != 0 {
+		t.Errorf("not trusted: requests = %q, want none", got)
+	}
+	if res := api("--org", "org_user"); res.code != 0 || len(listener.take()) != 1 {
+		t.Errorf("--org: exit = %d, want 0 and one request; stderr=%s", res.code, res.stderr)
+	}
+	ws.trust(t)
+	if res := api(); res.code != 4 || len(listener.take()) != 0 {
+		t.Errorf("trusted: exit = %d, want 4 and no request, because the rule names the project's org; stderr=%s", res.code, res.stderr)
+	}
+}
+
+// While the project's org waits for trust, the user's own is not shown as the
+// active one.
+func TestHeldOrgIsNotShownAsActive(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	ws := newWorkspace(t)
+	run := func(args ...string) string {
+		t.Helper()
+		res := runBinary(t, ws.dir, ws.env("TALLYFY_BASE_URL="+srv.URL, "TALLYFY_API_TOKEN="+e2eToken), append([]string{"-o", "csv"}, args...)...)
+		if res.code != 0 {
+			t.Fatalf("%q: exit = %d; stderr=%s", args, res.code, res.stderr)
+		}
+		return res.stdout
+	}
+	settings := func(own, project string) {
+		writeFile(t, ws.home, "state.json", fmt.Sprintf(`{"current_org":%q}`, own))
+		writeFile(t, ws.dir, "settings.json", fmt.Sprintf(`{"org":%q}`, project))
+	}
+
+	settings("org_user", "org_test")
+	if out := run("org", "list"); !strings.Contains(out, "\nwaits for trust,org_test,") {
+		t.Errorf("org list does not mark the project's org: %s", out)
+	}
+	if out := run("whoami"); !strings.Contains(out, `org_user (this workspace sets ""org_test"", which waits for trust)`) {
+		t.Errorf("whoami does not say that the project's org waits for trust: %s", out)
+	}
+	if out := run("whoami", "-o", "json"); !strings.Contains(out, `"org": "org_user"`) || !strings.Contains(out, `"org_waiting_for_trust": "org_test"`) {
+		t.Errorf("whoami -o json does not say that the project's org waits for trust: %s", out)
+	}
+	settings("org_test", "org_ws")
+	if out := run("org", "list"); !strings.Contains(out, "\n,org_test,") {
+		t.Errorf("org list marks the user's own org as active: %s", out)
+	}
+	settings("org_user", "org_test")
+	ws.trust(t)
+	if out := run("org", "list"); !strings.Contains(out, "\n*,org_test,") {
+		t.Errorf("trusted: org list does not mark the project's org as active: %s", out)
 	}
 }
 
