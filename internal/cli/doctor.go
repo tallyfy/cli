@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -105,7 +106,7 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	checks = append(checks, doctorCheck{"credential backend", "ok", store.Backend()})
 
 	// 8. Managed policy.
-	if ctx.Cfg.ForceOrg != "" || ctx.Cfg.AllowManagedRulesOnly {
+	if slices.ContainsFunc(ctx.Cfg.Sources, func(s config.SourceInfo) bool { return s.Scope == config.ScopeManaged }) {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "active (managed settings present)"})
 	} else {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "none"})

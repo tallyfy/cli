@@ -95,6 +95,18 @@ func TestManagedSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("doctor", func(t *testing.T) {
+		for settings, want := range map[string]string{
+			`{"requiredMinimumVersion":"1.0.0"}`: "managed policy,ok,active (managed settings present)\n",
+			`{"deniedMcpServers":["a"]}`:         "managed policy,ok,active (managed settings present)\n",
+			`{}`:                                 "managed policy,ok,none\n",
+		} {
+			if res := run(t, settings, "doctor", "-o", "csv", "--api-key", e2eToken, "--base-url", releases.URL); !strings.Contains(res.stdout, want) {
+				t.Errorf("%s: exit = %d, want %s in\n%s%s", settings, res.code, want, res.stdout, res.stderr)
+			}
+		}
+	})
+
 	for _, tc := range []struct{ setting, value string }{
 		{"deniedMcpServers", `["a"]`},
 		{"allowedMcpServers", `["b"]`},
