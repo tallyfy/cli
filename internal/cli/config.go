@@ -34,7 +34,12 @@ func configGetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <key>",
 		Short: "Print the resolved value of one setting",
-		Args:  cobra.ExactArgs(1),
+		Long: `Print the value of one setting after all scopes are merged.
+
+A value that holds a control character, such as a line break, is printed in
+quotes with the character escaped. Use ` + "`config list --output json`" + ` to read
+such a value in a script.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, false)
 			if err != nil {
@@ -51,7 +56,7 @@ func configGetCmd() *cobra.Command {
 			if !ok && len(held) == 0 {
 				return &UsageError{Msg: "unknown setting " + key + " (run `tallyfy config list`)"}
 			}
-			ctx.Printf("%s\n", val)
+			ctx.Printf("%s\n", printable(val))
 			for _, h := range held {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, h.File)
 			}
@@ -107,19 +112,13 @@ func configListCmd() *cobra.Command {
 				}
 				return ""
 			}
-			cell := func(e config.EffectiveEntry) string {
-				if e.Held {
-					return printable(e.Value)
-				}
-				return e.Value
-			}
 
 			if withSources {
 				cols := []string{"KEY", "VALUE", "SCOPE", "FILE", "STATUS"}
 				rows := make([][]string, 0, len(entries))
 				items := make([]any, 0, len(entries))
 				for _, e := range entries {
-					rows = append(rows, []string{e.Key, cell(e), e.Scope.String(), e.File, status(e)})
+					rows = append(rows, printableRow(e.Key, e.Value, e.Scope.String(), e.File, status(e)))
 					items = append(items, map[string]string{
 						"key": e.Key, "value": e.Value, "scope": e.Scope.String(), "file": e.File, "status": status(e),
 					})
@@ -130,7 +129,7 @@ func configListCmd() *cobra.Command {
 			rows := make([][]string, 0, len(entries))
 			items := make([]any, 0, len(entries))
 			for _, e := range entries {
-				rows = append(rows, []string{e.Key, cell(e), status(e)})
+				rows = append(rows, printableRow(e.Key, e.Value, status(e)))
 				items = append(items, map[string]string{"key": e.Key, "value": e.Value, "status": status(e)})
 			}
 			return ctx.RenderList(cols, rows, items)

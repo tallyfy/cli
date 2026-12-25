@@ -48,7 +48,7 @@ func mcpListCmd() *cobra.Command {
 				if target == "" {
 					target = s.Cmd
 				}
-				rows = append(rows, []string{name, s.Type, target})
+				rows = append(rows, printableRow(name, s.Type, target))
 				items = append(items, map[string]any{"name": name, "server": s})
 			}
 			ctx.Infof("config file: %s\n", mcpconfig.Path(ctx.Cfg.ProjectDir))

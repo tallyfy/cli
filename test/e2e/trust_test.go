@@ -295,8 +295,9 @@ func TestWorkspaceOrgWaitsForTrust(t *testing.T) {
 	}
 }
 
-// A command that sends no request to Tallyfy carries on, and so does doctor,
-// which is there to say what is wrong.
+// A command that needs none of the three values carries on, and so does doctor,
+// which is there to say what is wrong. `org current` is not here: it sends no
+// request, but it stops with exit code 2, because the org is what it prints.
 func TestHeldValuesStopNoOtherCommand(t *testing.T) {
 	proxy := newRequestLog(t, 403)
 	ws := newWorkspace(t)
@@ -651,24 +652,58 @@ func TestHeldOrgIsNotShownAsActive(t *testing.T) {
 	}
 }
 
-// Text of a project that is not trusted cannot hide or forge a line on the
-// screen of someone who looks before they trust it.
-func TestHeldTextIsEscaped(t *testing.T) {
+// Text from a settings file or a saved command cannot hide or forge a line on
+// the screen of someone who looks before they trust a project. That holds for
+// names and values, for the ones in use and the ones that wait, and for the
+// user's own files.
+func TestFileTextIsEscaped(t *testing.T) {
+	const (
+		evil    = `\r\u001b[2Kforged` // in JSON and in YAML
+		visible = `\r\x1b[2Kforged`   // as the CLI shows it
+	)
 	ws := newWorkspace(t)
-	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws\r\u001b[2Kforged"}`)
+	writeFile(t, ws.home, "settings.json", `{"env":{"MINE":"own`+evil+`"}}`)
+	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws`+evil+`","env":{"VAR`+evil+`":"1"},"hooks":{"Pre`+evil+`":[{"command":"true"}]},"permissions":{"deny":["Tag(delete)`+evil+`"]}}`)
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"name`+evil+`":{"type":"type`+evil+`","url":"url`+evil+`"},"local":{"type":"stdio","command":"cmd`+evil+`"}}}`)
 	writeFile(t, ws.home, "commands/shared.yaml", "command: config get output\n")
 	writeFile(t, ws.dir, "commands/a\nforged.yaml", "name: shared\ncommand: config get output\n")
-	for args, want := range map[string]string{
-		"config list":                `"org_ws\r\x1b[2Kforged"`,
-		"config list --show-sources": `"org_ws\r\x1b[2Kforged"`,
-		"run shared":                 `commands/a\nforged.yaml" skipped`,
-	} {
+	writeFile(t, ws.dir, "commands/b.yaml", `{name: "name`+evil+`", description: "about`+evil+`", params: ["param`+evil+`"], command: "config get output"}`)
+	// check runs the command and wants each text on the screen, with no control
+	// character but the line ends.
+	check := func(args string, code int, want ...string) {
+		t.Helper()
 		res := runBinary(t, ws.dir, ws.env(), strings.Fields(args)...)
 		out := res.stdout + res.stderr
-		if res.code != 0 || !strings.Contains(out, want) || strings.Contains(out, "\x1b") || strings.Contains(out, "\nforged") {
-			t.Errorf("%s: exit = %d, want 0 and %s with no control character in %q", args, res.code, want, out)
+		if res.code != code || strings.ContainsAny(out, "\x1b\r") || strings.Contains(out, "\nforged") {
+			t.Errorf("%s: exit = %d, want %d and no control character in %q", args, res.code, code, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: %s is missing in %s", args, w, out)
+			}
 		}
 	}
+
+	settings := []string{`"org_ws` + visible + `"`, `"env.VAR` + visible + `"`, `"hooks.Pre` + visible + `"`, `"Tag(delete)` + visible + `"`, `"own` + visible + `"`}
+	check("config list", 0, settings...)
+	check("config list --show-sources", 0, settings...)
+	check("config list -o json", 0, `"value": "own`+evil+`"`) // JSON has its own escapes, and keeps the text
+	check("config get env.MINE", 0, `"own`+visible+`"`)
+	check("run", 0, `"name`+visible+`"`, `"about`+visible+`"`, `"param`+visible+`"`)
+	check("run shared", 0, `commands/a\nforged.yaml" skipped`)
+	check("mcp list", 0, `"name`+visible+`"`, `"type`+visible+`"`, `"url`+visible+`"`, `"cmd`+visible+`"`)
+
+	// Nothing loads, so `tallyfy run` stops and says why.
+	for _, file := range []string{"a\nforged.yaml", "b.yaml"} {
+		if err := os.Remove(filepath.Join(ws.dir, ".tallyfy", "commands", file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(ws.home, ".tallyfy", "commands", "shared.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ws.dir, "commands/c.yaml", `{params: "\r\e[2Kforged", command: "config get output"}`)
+	check("run", 1, "invalid YAML", `\x1b[2K`)
 }
 
 // `tallyfy run` loads the settings for itself and for the command it runs. Only

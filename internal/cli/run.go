@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -45,7 +46,7 @@ project's one runs in a trusted project, and your own runs in any other.`,
 				trusted := ctx.Cfg.Trusted
 				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir, trusted)
 				if err != nil {
-					return err
+					return errors.New(printable(err.Error())) // the error can hold text from a file
 				}
 
 				if name == "" {
@@ -125,7 +126,7 @@ func renderSavedList(ctx *Context, cmds []saved.Command) error {
 	rows := make([][]string, 0, len(cmds))
 	items := make([]any, 0, len(cmds))
 	for _, c := range cmds {
-		rows = append(rows, []string{c.Name, truncate(c.Description, 50), strings.Join(c.Params, ","), c.Source})
+		rows = append(rows, printableRow(c.Name, truncate(c.Description, 50), strings.Join(c.Params, ","), c.Source))
 		items = append(items, c)
 	}
 	if len(cmds) == 0 {

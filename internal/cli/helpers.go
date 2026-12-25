@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tallyfy/cli/internal/output"
 )
@@ -81,14 +82,22 @@ func readInput(fileArg string) ([]byte, error) {
 	return os.ReadFile(fileArg) //nolint:gosec // user-provided input path is intentional
 }
 
-// printable returns s as it is, or quoted with escapes when it holds a control
-// character. Text from a workspace that is not trusted could use one to hide or
-// forge a line on the screen.
+// printable returns s as it is, or quoted with escapes when it holds something
+// that does not print, such as a control character. Text from a file goes
+// through it, so that the text cannot hide or forge a line on the screen.
 func printable(s string) string {
-	if strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) {
+	if !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) {
 		return strconv.Quote(s)
 	}
 	return s
+}
+
+// printableRow is printable for every cell of a table row.
+func printableRow(cells ...string) []string {
+	for i, cell := range cells {
+		cells[i] = printable(cell)
+	}
+	return cells
 }
 
 // deref returns the pointed-to string or "" for a nil pointer (table cells).

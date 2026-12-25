@@ -83,7 +83,8 @@ func loadDir(dir, source string, byName map[string]Command) {
 		}
 		var c Command
 		if err := yaml.Unmarshal(data, &c); err != nil {
-			LastWarnings = append(LastWarnings, fmt.Sprintf("%s: invalid YAML: %v", path, err))
+			// The YAML package puts each problem on a line of its own.
+			LastWarnings = append(LastWarnings, fmt.Sprintf("%s: invalid YAML: %s", path, strings.ReplaceAll(err.Error(), "\n", " ")))
 			continue
 		}
 		if strings.TrimSpace(c.Name) == "" {
