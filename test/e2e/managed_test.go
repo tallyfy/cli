@@ -76,7 +76,7 @@ func TestManagedSettings(t *testing.T) {
 				}
 			}
 			// The way to another version, and what tells you which one you have.
-			for _, args := range [][]string{{"update", "--check"}, {"version"}, {"--version"}, {"help"}} {
+			for _, args := range [][]string{{"update", "--check"}, {"version"}, {"--version"}, {"help"}, {"completion", "zsh"}} {
 				if res := run(t, tc.limits, args...); res.code != 0 || res.stdout == "" {
 					t.Errorf("%q: exit = %d, want 0; stderr=%s", args, res.code, res.stderr)
 				}
