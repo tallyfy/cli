@@ -141,7 +141,7 @@ func TestRemove(t *testing.T) {
 }
 
 func TestSnippetClaudeCodeHTTP(t *testing.T) {
-	got, err := Snippet("claude-code", "tallyfy", DefaultTallyfyServer)
+	got, _, err := Snippet("linux", "claude-code", "tallyfy", DefaultTallyfyServer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSnippetClaudeCodeHTTP(t *testing.T) {
 }
 
 func TestSnippetClaudeCodeStdio(t *testing.T) {
-	got, err := Snippet("claude-code", "local", Server{Type: "stdio", Cmd: "npx", Args: []string{"-y", "my-mcp"}})
+	got, _, err := Snippet("linux", "claude-code", "local", Server{Type: "stdio", Cmd: "npx", Args: []string{"-y", "my-mcp"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,18 +164,48 @@ func TestSnippetClaudeCodeStdio(t *testing.T) {
 
 // Each value stays one word in a shell, whatever it holds.
 func TestSnippetClaudeCodeQuotesValues(t *testing.T) {
-	const evil = `https://x.test/; echo "$HOME" 'it' | sh`
+	const odd = `https://x.test/; echo "$HOME" 'it' | sh`
 	const quoted = `'https://x.test/; echo "$HOME" '\''it'\'' | sh'`
 	for _, tc := range []struct {
 		name   string
 		server Server
 		want   string
 	}{
-		{evil, Server{Type: "http", URL: evil}, "claude mcp add --transport http " + quoted + " " + quoted},
-		{evil, Server{Type: "stdio", Cmd: evil, Args: []string{"-y", evil, ""}}, "claude mcp add --transport stdio " + quoted + " -- " + quoted + " -y " + quoted + " ''"},
+		{odd, Server{Type: "http", URL: odd}, "claude mcp add --transport http " + quoted + " " + quoted},
+		{odd, Server{Type: "stdio", Cmd: odd, Args: []string{"-y", odd, ""}}, "claude mcp add --transport stdio " + quoted + " -- " + quoted + " -y " + quoted + " ''"},
 	} {
-		if got, err := Snippet("claude-code", tc.name, tc.server); err != nil || got != tc.want {
+		if got, _, err := Snippet("linux", "claude-code", tc.name, tc.server); err != nil || got != tc.want {
 			t.Errorf("got  %s (%v)\nwant %s", got, err, tc.want)
+		}
+	}
+}
+
+// The line works in the shells of each system. On Windows that is cmd.exe and
+// PowerShell, or Git Bash for a value that those two would change.
+func TestSnippetClaudeCodeForEachSystem(t *testing.T) {
+	const spaced = `C:\Program Files (x86)\my tool\mcp.exe`
+	const posix = `claude mcp add --transport stdio tool -- 'C:\Program Files (x86)\my tool\mcp.exe' `
+	for _, tc := range []struct {
+		goos, arg, want string
+		gitBash         bool
+	}{
+		{"darwin", "8080", posix + `8080`, false},
+		{"linux", "8080", posix + `8080`, false},
+		{"windows", `D:\data`, `claude mcp add --transport stdio tool "--" "C:\Program Files (x86)\my tool\mcp.exe" D:\data`, false},
+		{"windows", "a,b", `claude mcp add --transport stdio tool "--" "C:\Program Files (x86)\my tool\mcp.exe" "a,b"`, false},
+		{"windows", `D:\my data\`, posix + `'D:\my data\'`, true},
+		{"windows", `%PATH%`, posix + `'%PATH%'`, true},
+		{"windows", `$HOME`, posix + `'$HOME'`, true},
+		{"windows", `a" & b`, posix + `'a" & b'`, true},
+		{"windows", "a\u201d; b", posix + "'a\u201d; b'", true},
+		{"windows", "", posix + `''`, true},
+	} {
+		got, note, err := Snippet(tc.goos, "claude-code", "tool", Server{Type: "stdio", Cmd: spaced, Args: []string{tc.arg}})
+		if err != nil || got != tc.want {
+			t.Errorf("%s, %q:\n got %s (%v)\nwant %s", tc.goos, tc.arg, got, err, tc.want)
+		}
+		if gitBash := strings.Contains(note, "Git Bash"); gitBash != tc.gitBash {
+			t.Errorf("%s, %q: note = %q, want one about Git Bash: %t", tc.goos, tc.arg, note, tc.gitBash)
 		}
 	}
 }
@@ -191,7 +221,7 @@ const wantJSONFragment = `{
 
 func TestSnippetClaudeDesktopAndCursor(t *testing.T) {
 	for _, client := range []string{"claude-desktop", "cursor"} {
-		got, err := Snippet(client, "tallyfy", DefaultTallyfyServer)
+		got, _, err := Snippet("linux", client, "tallyfy", DefaultTallyfyServer)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +232,7 @@ func TestSnippetClaudeDesktopAndCursor(t *testing.T) {
 }
 
 func TestSnippetStdioOmitsURL(t *testing.T) {
-	got, err := Snippet("cursor", "local", Server{Type: "stdio", Cmd: "npx", Args: []string{"-y", "my-mcp"}})
+	got, _, err := Snippet("linux", "cursor", "local", Server{Type: "stdio", Cmd: "npx", Args: []string{"-y", "my-mcp"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +247,7 @@ func TestSnippetStdioOmitsURL(t *testing.T) {
 }
 
 func TestSnippetUnknownClient(t *testing.T) {
-	_, err := Snippet("vscode", "tallyfy", DefaultTallyfyServer)
+	_, _, err := Snippet("linux", "vscode", "tallyfy", DefaultTallyfyServer)
 	if err == nil {
 		t.Fatal("expected error for unknown client")
 	}

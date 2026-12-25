@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -161,11 +163,14 @@ one of your configured MCP servers. The servers come from the project's
 			if dir := ctx.Cfg.ProjectDir; dir != "" && !ctx.Cfg.Trusted {
 				return &UsageError{Msg: mcpconfig.Path(dir) + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
 			}
-			snippet, err := mcpconfig.Snippet(client, name, server)
+			snippet, note, err := mcpconfig.Snippet(runtime.GOOS, client, name, server)
 			if err != nil {
 				return &UsageError{Msg: err.Error()}
 			}
 			ctx.Printf("%s\n", snippet)
+			if note != "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note:", note)
+			}
 			return nil
 		},
 	}

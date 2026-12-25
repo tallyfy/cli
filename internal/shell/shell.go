@@ -24,7 +24,8 @@ func Command(ctx context.Context, line string, env map[string]string) *exec.Cmd 
 		cmd.Env = append(cmd.Env, k+"="+env[k])
 	}
 	// cmd.exe looks for a program in the current folder before PATH, unless this
-	// variable is set. No other shell reads it.
+	// variable is there. Microsoft documents it with the Windows function
+	// NeedCurrentDirectoryForExePath.
 	cmd.Env = append(cmd.Env, "NoDefaultCurrentDirectoryInExePath=1")
 	return cmd
 }

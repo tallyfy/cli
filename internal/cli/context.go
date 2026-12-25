@@ -76,13 +76,14 @@ func readGlobalFlags(cmd *cobra.Command) globalFlags {
 // telemetry without re-loading config.
 var lastContext *Context
 
-// printedWarnings holds the load warnings shown so far. `tallyfy run` loads the
-// settings twice: for itself, and for the command line it expands to.
-var printedWarnings = map[string]bool{}
-
 // NewContext loads config and (when needsAuth) resolves a credential and
 // builds the API client. Commands call this at the top of RunE.
 func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
+	return newContext(cmd, needsAuth, true)
+}
+
+// newContext is NewContext, with a choice to print the load warnings or not.
+func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 	f := readGlobalFlags(cmd)
 	out := f.Output
 	if f.JSON {
@@ -97,9 +98,8 @@ func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range cfg.Warnings {
-		if !printedWarnings[w] {
-			printedWarnings[w] = true
+	if warn {
+		for _, w := range cfg.Warnings {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 		}
 	}

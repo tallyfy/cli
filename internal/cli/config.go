@@ -41,15 +41,19 @@ func configGetCmd() *cobra.Command {
 				return err
 			}
 			key := args[0]
+			var held []config.SourceInfo
+			for _, h := range ctx.Cfg.Held {
+				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
+					held = append(held, h)
+				}
+			}
 			val, ok := config.Get(ctx.Cfg, key)
-			if !ok {
+			if !ok && len(held) == 0 {
 				return &UsageError{Msg: "unknown setting " + key + " (run `tallyfy config list`)"}
 			}
 			ctx.Printf("%s\n", val)
-			for _, h := range ctx.Cfg.Held {
-				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for `tallyfy trust`: %q in %s\n", h.Key+"="+h.Value, h.File)
-				}
+			for _, h := range held {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, h.File)
 			}
 			return nil
 		},
@@ -103,13 +107,19 @@ func configListCmd() *cobra.Command {
 				}
 				return ""
 			}
+			cell := func(e config.EffectiveEntry) string {
+				if e.Held {
+					return printable(e.Value)
+				}
+				return e.Value
+			}
 
 			if withSources {
 				cols := []string{"KEY", "VALUE", "SCOPE", "FILE", "STATUS"}
 				rows := make([][]string, 0, len(entries))
 				items := make([]any, 0, len(entries))
 				for _, e := range entries {
-					rows = append(rows, []string{e.Key, e.Value, e.Scope.String(), e.File, status(e)})
+					rows = append(rows, []string{e.Key, cell(e), e.Scope.String(), e.File, status(e)})
 					items = append(items, map[string]string{
 						"key": e.Key, "value": e.Value, "scope": e.Scope.String(), "file": e.File, "status": status(e),
 					})
@@ -120,7 +130,7 @@ func configListCmd() *cobra.Command {
 			rows := make([][]string, 0, len(entries))
 			items := make([]any, 0, len(entries))
 			for _, e := range entries {
-				rows = append(rows, []string{e.Key, e.Value, status(e)})
+				rows = append(rows, []string{e.Key, cell(e), status(e)})
 				items = append(items, map[string]string{"key": e.Key, "value": e.Value, "status": status(e)})
 			}
 			return ctx.RenderList(cols, rows, items)

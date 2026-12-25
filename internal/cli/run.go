@@ -32,7 +32,13 @@ project's one runs in a trusted project, and your own runs in any other.`,
 			// to the resolved command line.
 			DisableFlagParsing: true,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				ctx, err := NewContext(cmd, false)
+				name, params, passthrough, err := parseRunArgs(args)
+				if err != nil {
+					return err
+				}
+				// The saved command loads the settings again, with its own flags. It
+				// prints the warnings that hold for them, so this load prints none.
+				ctx, err := newContext(cmd, false, name == "")
 				if err != nil {
 					return err
 				}
@@ -42,10 +48,6 @@ project's one runs in a trusted project, and your own runs in any other.`,
 					return err
 				}
 
-				name, params, passthrough, err := parseRunArgs(args)
-				if err != nil {
-					return err
-				}
 				if name == "" {
 					return renderSavedList(ctx, cmds)
 				}
@@ -55,7 +57,7 @@ project's one runs in a trusted project, and your own runs in any other.`,
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
 				}
 				if !trusted && sc.Hides != "" {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", sc.Hides, name, ctx.Cfg.NextStep())
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", printable(sc.Hides), name, ctx.Cfg.NextStep())
 				}
 				if !trusted && sc.Source == "project" {
 					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}

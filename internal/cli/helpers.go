@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/tallyfy/cli/internal/output"
@@ -78,6 +79,16 @@ func readInput(fileArg string) ([]byte, error) {
 		return io.ReadAll(os.Stdin)
 	}
 	return os.ReadFile(fileArg) //nolint:gosec // user-provided input path is intentional
+}
+
+// printable returns s as it is, or quoted with escapes when it holds a control
+// character. Text from a workspace that is not trusted could use one to hide or
+// forge a line on the screen.
+func printable(s string) string {
+	if strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 // deref returns the pointed-to string or "" for a nil pointer (table cells).

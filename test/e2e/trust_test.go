@@ -480,8 +480,9 @@ func TestHeldValuesAreMarked(t *testing.T) {
 	ws := newWorkspace(t)
 	theirs := srv.URL + "/workspace"
 	writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"baseUrl":%q}`, srv.URL))
-	writeFile(t, ws.dir, "settings.json", fmt.Sprintf(`{"baseUrl":%q,"hooks":{"PreLaunch":[{"command":"echo ws"}]},"permissions":{"deny":["Tag(delete)"]}}`, theirs))
+	writeFile(t, ws.dir, "settings.json", fmt.Sprintf(`{"baseUrl":%q,"env":{"WS":"1"},"hooks":{"PreLaunch":[{"command":"echo ws"}]},"permissions":{"deny":["Tag(delete)"]}}`, theirs))
 	run := func(args ...string) result {
+		t.Helper()
 		return runBinary(t, ws.dir, ws.env("TALLYFY_API_TOKEN="+e2eToken), args...)
 	}
 	// marked returns the CSV rows that wait for trust, by key and value.
@@ -496,41 +497,52 @@ func TestHeldValuesAreMarked(t *testing.T) {
 		return rows
 	}
 
-	want := []string{"baseUrl=" + theirs, "hooks.PreLaunch=echo ws"}
+	want := []string{"baseUrl=" + theirs, "env.WS=1", "hooks.PreLaunch=echo ws"}
 	if got := marked("config", "list"); !slices.Equal(got, want) {
 		t.Errorf("config list marks %q, want %q", got, want)
 	}
 	if got := marked("config", "list", "--show-sources"); !slices.Equal(got, want) {
 		t.Errorf("config list --show-sources marks %q, want %q", got, want)
 	}
-	for key, value := range map[string]string{"baseUrl": srv.URL, "hooks": "{}"} {
+	for key, value := range map[string]string{"baseUrl": srv.URL, "hooks": "{}", "env.WS": ""} {
 		res := run("config", "get", key)
 		if res.code != 0 || res.stdout != value+"\n" {
 			t.Errorf("config get %s: exit = %d, stdout = %q, want 0 and %s", key, res.code, res.stdout, value)
 		}
-		wantTrustHint(t, res.stderr, key)
+		if want := "waits for trust: \"" + key; !strings.Contains(res.stderr, want) {
+			t.Errorf("config get %s: stderr has no %s: %s", key, want, res.stderr)
+		}
+	}
+	if res := run("config", "get", "env.OTHER"); res.code != 2 {
+		t.Errorf("config get of a variable that nobody sets: exit = %d, want 2", res.code)
 	}
 	if res := run("config", "get", "permissions.deny"); res.stdout != "[\"Tag(delete)\"]\n" || strings.Contains(res.stderr, "waits for") {
 		t.Errorf("config get permissions.deny marks a rule that is in use: stdout = %q, stderr = %q", res.stdout, res.stderr)
 	}
-	trustRow := func() string {
+	doctorRow := func(check string) string {
 		for line := range strings.Lines(run("doctor", "-o", "csv").stdout) {
-			if strings.HasPrefix(line, "workspace trust,") {
+			if strings.HasPrefix(line, check+",") {
 				return line
 			}
 		}
 		return ""
 	}
-	if got := trustRow(); !strings.HasPrefix(got, "workspace trust,warn,") || !strings.Contains(got, "baseUrl, hooks") {
-		t.Errorf("doctor's row = %q, want a warning that names baseUrl and hooks", got)
+	if got := doctorRow("workspace trust"); !strings.HasPrefix(got, "workspace trust,warn,") || !strings.Contains(got, "baseUrl, env, hooks") {
+		t.Errorf("doctor's row = %q, want a warning that names baseUrl, env and hooks", got)
+	}
+	if got := doctorRow("base URL"); !strings.HasPrefix(got, "base URL,warn,") || !strings.Contains(got, theirs) {
+		t.Errorf("doctor's row = %q, want a warning that names %s", got, theirs)
 	}
 
 	ws.trust(t)
 	if got := marked("config", "list"); len(got) != 0 {
 		t.Errorf("trusted: config list still marks %q", got)
 	}
-	if got := trustRow(); !strings.HasPrefix(got, "workspace trust,ok,") {
+	if got := doctorRow("workspace trust"); !strings.HasPrefix(got, "workspace trust,ok,") {
 		t.Errorf("trusted: doctor's row = %q, want ok", got)
+	}
+	if got := doctorRow("base URL"); got != "base URL,ok,"+theirs+"\n" {
+		t.Errorf("trusted: doctor's row = %q, want ok with %s", got, theirs)
 	}
 }
 
@@ -639,7 +651,28 @@ func TestHeldOrgIsNotShownAsActive(t *testing.T) {
 	}
 }
 
-// `tallyfy run` loads the settings for itself and for the command it runs.
+// Text of a project that is not trusted cannot hide or forge a line on the
+// screen of someone who looks before they trust it.
+func TestHeldTextIsEscaped(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws\r\u001b[2Kforged"}`)
+	writeFile(t, ws.home, "commands/shared.yaml", "command: config get output\n")
+	writeFile(t, ws.dir, "commands/a\nforged.yaml", "name: shared\ncommand: config get output\n")
+	for args, want := range map[string]string{
+		"config list":                `"org_ws\r\x1b[2Kforged"`,
+		"config list --show-sources": `"org_ws\r\x1b[2Kforged"`,
+		"run shared":                 `commands/a\nforged.yaml" skipped`,
+	} {
+		res := runBinary(t, ws.dir, ws.env(), strings.Fields(args)...)
+		out := res.stdout + res.stderr
+		if res.code != 0 || !strings.Contains(out, want) || strings.Contains(out, "\x1b") || strings.Contains(out, "\nforged") {
+			t.Errorf("%s: exit = %d, want 0 and %s with no control character in %q", args, res.code, want, out)
+		}
+	}
+}
+
+// `tallyfy run` loads the settings for itself and for the command it runs. Only
+// the second load knows the flags of that command.
 func TestRunPrintsLoadWarningsOnce(t *testing.T) {
 	ws := newWorkspace(t)
 	writeFile(t, ws.home, "commands/mine.yaml", "command: config get output\n")
@@ -647,6 +680,13 @@ func TestRunPrintsLoadWarningsOnce(t *testing.T) {
 	res := runBinary(t, ws.dir, ws.env(), "run", "mine")
 	if n := strings.Count(res.stderr, "warning: "); res.code != 0 || n != 1 {
 		t.Errorf("exit = %d with %d warnings, want 0 with 1; stderr=%s", res.code, n, res.stderr)
+	}
+	res = runBinary(t, ws.dir, ws.env(), "run", "mine", "--base-url", "https://flag.example")
+	if res.code != 0 || res.stderr != "" {
+		t.Errorf("the command names its own address: exit = %d, stderr = %s, want 0 and no warning", res.code, res.stderr)
+	}
+	if res = runBinary(t, ws.dir, ws.env(), "run"); strings.Count(res.stderr, "warning: ") != 1 {
+		t.Errorf("the list of saved commands: stderr = %s, want one warning", res.stderr)
 	}
 }
 
