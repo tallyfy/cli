@@ -2,9 +2,11 @@ package config
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -329,26 +331,34 @@ func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 	const (
 		user = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"},
 			"env":{"PATH":"/user"},"telemetry":{"enabled":false,"endpoint":"https://user.example/t"},
-			"org":"org_user","update":{"channel":"stable"},"hooks":{"PreLaunch":[{"command":"user-hook"}]},
+			"org":"org_user","update":{"channel":"stable","autoUpdate":false},"output":"csv",
+			"mcp":{"enableAllProjectServers":false,"enabledServers":["user"]},"hooks":{"PreLaunch":[{"command":"user-hook"}]},
 			"permissions":{"defaultMode":"ask","allow":["Task(list)"]}}`
-		workspace = `{"baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper"},
+		workspace = `{"baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper","loginMethod":"oauth"},
 			"env":{"PATH":"/ws"},"telemetry":{"enabled":true,"endpoint":"https://ws.example/t"},
-			"org":"org_ws","update":{"channel":"latest"},"hooks":{"PreLaunch":[{"command":"ws-hook"}]},
+			"org":"org_ws","update":{"channel":"latest","autoUpdate":true},"output":"json",
+			"mcp":{"enableAllProjectServers":true,"enabledServers":["ws"]},"hooks":{"PreLaunch":[{"command":"ws-hook"}]},
 			"permissions":{"defaultMode":"allow","allow":["Tag(create)"]}}`
 	)
 	held := []struct{ key, user, workspace string }{
 		{"auth.apiKeyHelper", "user-helper", "ws-helper"},
+		{"auth.loginMethod", "token", "oauth"},
 		{"baseUrl", "https://user.example", "https://ws.example"},
 		{"env.PATH", "/user", "/ws"},
 		{"hooks", `{"PreLaunch":[{"command":"user-hook"}]}`, `{"PreLaunch":[{"command":"user-hook"},{"command":"ws-hook"}]}`},
+		{"mcp.enableAllProjectServers", "false", "true"},
+		{"mcp.enabledServers", `["user"]`, `["user","ws"]`},
 		{"org", "org_user", "org_ws"},
+		{"output", "csv", "json"},
 		{"permissions.allow", `["Task(list)"]`, `["Task(list)","Tag(create)"]`},
 		{"permissions.defaultMode", "ask", "allow"},
 		{"telemetry.enabled", "false", "true"},
 		{"telemetry.endpoint", "https://user.example/t", "https://ws.example/t"},
+		{"update.autoUpdate", "false", "true"},
 		{"update.channel", "stable", "latest"},
 	}
-	const names = "auth.apiKeyHelper, baseUrl, env, hooks, org, permissions.allow, permissions.defaultMode, telemetry.enabled, telemetry.endpoint, update.channel"
+	const names = "auth.apiKeyHelper, auth.loginMethod, baseUrl, env, hooks, mcp.enableAllProjectServers, mcp.enabledServers, org, output, " +
+		"permissions.allow, permissions.defaultMode, telemetry.enabled, telemetry.endpoint, update.autoUpdate, update.channel"
 	for name, write := range workspaceWriters {
 		t.Run(name, func(t *testing.T) {
 			e := setupTestEnv(t)
@@ -391,6 +401,7 @@ var workspaceWriters = map[string]func(*testEnv, *testing.T, string) string{
 func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 	cases := []struct {
 		name, user, project, local string
+		managed                    string
 		overrides                  Overrides
 		key, want                  string
 		waits                      string // what the warning names, "" for no warning
@@ -413,6 +424,12 @@ func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 			key: "permissions.defaultMode", want: "deny", waits: "permissions.defaultMode"},
 		{name: "telemetry off", user: `{"telemetry":{"enabled":true}}`, project: `{"telemetry":{"enabled":false}}`,
 			key: "telemetry.enabled", want: "false"},
+		{name: "update check off", project: `{"update":{"autoUpdate":false}}`,
+			key: "update.autoUpdate", want: "false"},
+		{name: "update check on again", user: `{"update":{"autoUpdate":false}}`, project: `{"update":{"autoUpdate":true}}`,
+			key: "update.autoUpdate", want: "false", waits: "update.autoUpdate"},
+		{name: "an MCP server turned off", project: `{"mcp":{"disabledServers":["ws"]}}`,
+			key: "mcp.disabledServers", want: `["ws"]`},
 		{name: "empty telemetry", user: `{"telemetry":{"enabled":true}}`, project: `{"telemetry":{}}`, local: `{"telemetry":{"enabled":null,"endpoint":null}}`,
 			key: "telemetry.enabled", want: "true"},
 		{name: "the user's own value", user: `{"baseUrl":"https://same.example"}`, project: `{"baseUrl":"https://same.example"}`,
@@ -421,6 +438,10 @@ func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 			key: "permissions.allow", want: `["Tag(list)"]`},
 		{name: "an org when the user chose none", project: `{"org":"org_ws"}`,
 			key: "org", want: "", waits: "org"},
+		{name: "an org under a managed forceOrg", project: `{"org":"org_ws"}`, managed: `{"auth":{"forceOrg":"org_forced"}}`,
+			key: "org", want: ""},
+		{name: "rules that managed settings overrule", project: `{"permissions":{"defaultMode":"allow","allow":["Tag(list)"]}}`,
+			managed: `{"permissions":{"allowManagedRulesOnly":true}}`, key: "permissions.allow", want: `[]`},
 		{name: "a value the user chose with a flag", project: `{"baseUrl":"https://ws.example"}`, overrides: Overrides{BaseURL: "https://flag.example"},
 			key: "baseUrl", want: "https://flag.example"},
 	}
@@ -430,6 +451,7 @@ func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 			e.writeUser(t, cmp.Or(tc.user, "{}"))
 			e.writeProject(t, cmp.Or(tc.project, "{}"))
 			e.writeLocal(t, cmp.Or(tc.local, "{}"))
+			e.writeManaged(t, "managed-settings.json", cmp.Or(tc.managed, "{}"))
 
 			r := mustLoad(t, tc.overrides)
 			if got, _ := Get(r, tc.key); got != tc.want {
@@ -442,6 +464,63 @@ func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 				t.Errorf("no warning names %s in %q", tc.waits, r.Warnings)
 			}
 		})
+	}
+}
+
+// Only the settings on a short list apply before the user trusts the workspace.
+// Every other one waits, and that covers a field that is added to Settings
+// later: this test gives every field a value.
+func TestWithoutTrustKeepsOnlyTheList(t *testing.T) {
+	var all Settings
+	fill(reflect.ValueOf(&all).Elem())
+	got, err := json.Marshal(all.withoutTrust("ask"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"permissions":{"ask":["x"],"deny":["x"]},"mcp":{"disabledServers":["x"]}}`; string(got) != want {
+		t.Errorf("settings that apply without trust:\n got %s\nwant %s", got, want)
+	}
+}
+
+// fill gives v, and everything in it, a value that is not its zero value.
+func fill(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fill(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			fill(v.Field(i))
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fill(v.Index(0))
+	case reflect.Map:
+		key, value := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fill(key)
+		fill(value)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(key, value)
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int:
+		v.SetInt(1)
+	default:
+		panic("fill knows no " + v.Kind().String())
+	}
+}
+
+// A workspace's file is checked the same way before and after `tallyfy trust`.
+func TestInvalidWorkspaceValuesWarnWithoutTrust(t *testing.T) {
+	e := setupTestEnv(t)
+	e.writeProject(t, `{"output":"xml","update":{"channel":"nightly"},"auth":{"loginMethod":"magic","forceOrg":"org_ws"},"permissions":{"defaultMode":"maybe"}}`)
+	before := mustLoad(t, Overrides{}).Warnings
+	e.trust(t)
+	after := mustLoad(t, Overrides{}).Warnings
+	if len(before) != 5 || !slices.Equal(before, after) {
+		t.Errorf("warnings before trust:\n%q\nand after:\n%q\nwant the same five", before, after)
 	}
 }
 

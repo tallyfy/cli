@@ -50,6 +50,13 @@ func Load(o Overrides) (*Resolved, error) {
 			return nil, err
 		}
 		r.Held = heldValues(r, all)
+		// The first merge does not look at a setting that waits, so it misses the
+		// warning about one that is not valid.
+		for _, w := range all.Warnings {
+			if !slices.Contains(r.Warnings, w) {
+				r.Warnings = append(r.Warnings, w)
+			}
+		}
 		warnings = append(warnings, r.HeldWarnings()...)
 	}
 	r.Warnings = append(warnings, r.Warnings...)

@@ -168,10 +168,8 @@ func (c *Context) RequireBaseURL() (string, error) {
 // RequireOrg errors with a helpful message when no org context exists, or when
 // the workspace names another org that waits for trust.
 func (c *Context) RequireOrg() (string, error) {
-	if c.Cfg.ForceOrg == "" {
-		if err := c.Cfg.StopIfHeld("org", "pass --org"); err != nil {
-			return "", err
-		}
+	if err := c.Cfg.StopIfHeld("org", "pass --org"); err != nil {
+		return "", err
 	}
 	if c.Org == "" {
 		return "", fmt.Errorf("no organization selected: pass --org <id>, run `tallyfy org use <id>`, or set \"org\" in settings")

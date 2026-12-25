@@ -52,7 +52,8 @@ func (s Scope) String() string {
 
 // FromWorkspace reports whether the scope is read from the project folder.
 // Its files may have arrived with a cloned repository, so until `tallyfy trust`
-// they can only make the CLI stricter. Settings.withoutTrust has the list.
+// only the settings that make the CLI stricter apply. Settings.withoutTrust has
+// the list.
 func (s Scope) FromWorkspace() bool {
 	return s == ScopeProject || s == ScopeLocal
 }
@@ -180,7 +181,8 @@ type Resolved struct {
 	// Sources lists provenance for every resolved key (for --show-sources).
 	Sources []SourceInfo
 	// Held lists the values of an untrusted workspace that trusting it would
-	// bring into force. None of them is in the fields above.
+	// bring into force. None of them is in the fields above. A value that managed
+	// settings overrule is not listed, because trust would not change that.
 	Held []SourceInfo
 	// Warnings collected during load (invalid managed entries, ignored keys,
 	// unreadable files). Printed to stderr by the CLI once per invocation.

@@ -6,8 +6,7 @@ import (
 	"github.com/tallyfy/cli/internal/config"
 )
 
-// A managed forceOrg outranks every other org, so a project's org that waits
-// for trust changes nothing and does not stop the command.
+// A project's org that waits for trust stops a command that needs an org.
 func TestRequireOrgWithHeldOrg(t *testing.T) {
 	held := []config.SourceInfo{{Key: "org", Value: "org_ws", Scope: config.ScopeProject, File: "settings.json"}}
 	for _, tc := range []struct {
@@ -16,7 +15,7 @@ func TestRequireOrgWithHeldOrg(t *testing.T) {
 		want string // "" when the command stops
 	}{
 		{"held", config.Resolved{Org: "org_user", Held: held}, ""},
-		{"held, with forceOrg", config.Resolved{Org: "org_user", ForceOrg: "org_forced", Held: held}, "org_forced"},
+		{"managed forceOrg", config.Resolved{Org: "org_user", ForceOrg: "org_forced"}, "org_forced"},
 		{"nothing held", config.Resolved{Org: "org_user"}, "org_user"},
 	} {
 		c := &Context{Cfg: &tc.cfg, Org: effectiveOrg(&tc.cfg)}

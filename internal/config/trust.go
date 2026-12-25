@@ -105,50 +105,40 @@ func UntrustWorkspace(projectDir string) error {
 }
 
 // withoutTrust returns the part of a workspace's settings that applies before
-// the user trusts it. Until then its files may only make the CLI stricter. They
-// never loosen a guard, start a program, or change where a request goes or who
-// it goes as. ownMode is the default mode from the user's own settings.
+// the user trusts it: the settings that can only make the CLI stricter. Every
+// other setting waits, and so does one that is added to Settings later.
+// ownMode is the default mode from the user's own settings.
 //
-// Ask rules are not handled here, because they depend on the final default
-// mode: see merge.
+// Ask rules tighten under every default mode but "deny". The final mode is not
+// known here, so merge takes them out in that case.
 func (s Settings) withoutTrust(ownMode string) *Settings {
-	s.Org, s.BaseURL, s.Hooks, s.Env = nil, nil, nil, nil
-	if s.Permissions != nil {
-		p := *s.Permissions
-		p.Allow = nil
-		if p.DefaultMode != nil && looserMode(*p.DefaultMode, ownMode) {
-			p.DefaultMode = nil
+	out := &Settings{}
+	if p := s.Permissions; p != nil {
+		out.Permissions = &PermissionsBlock{Deny: p.Deny, Ask: p.Ask}
+		if p.DefaultMode != nil && atLeastAsStrict(*p.DefaultMode, ownMode) {
+			out.Permissions.DefaultMode = p.DefaultMode
 		}
-		s.Permissions = &p
 	}
-	if s.Auth != nil {
-		a := *s.Auth
-		a.APIKeyHelper = nil
-		s.Auth = &a
+	if s.MCP != nil {
+		out.MCP = &MCPBlock{DisabledServers: s.MCP.DisabledServers}
 	}
-	if s.Telemetry != nil {
-		t := *s.Telemetry
-		t.Endpoint = nil
-		if t.Enabled != nil && *t.Enabled {
-			t.Enabled = nil
-		}
-		s.Telemetry = &t
+	if s.Telemetry != nil && isFalse(s.Telemetry.Enabled) {
+		out.Telemetry = &TelemetryBlock{Enabled: s.Telemetry.Enabled}
 	}
-	if s.Update != nil {
-		u := *s.Update
-		u.Channel = nil
-		s.Update = &u
+	if s.Update != nil && isFalse(s.Update.AutoUpdate) {
+		out.Update = &UpdateBlock{AutoUpdate: s.Update.AutoUpdate}
 	}
-	return &s
+	return out
 }
 
-// looserMode reports whether default mode a lets more through than b. It is
-// false for a mode that does not exist, which the loader warns about.
-func looserMode(a, b string) bool {
+// atLeastAsStrict reports whether default mode a lets no more through than b.
+// It is false for a mode that does not exist.
+func atLeastAsStrict(a, b string) bool {
 	order := []string{"allow", "ask", "deny"}
-	i := slices.Index(order, a)
-	return i >= 0 && i < slices.Index(order, b)
+	return slices.Index(order, a) >= slices.Index(order, b)
 }
+
+func isFalse(b *bool) bool { return b != nil && !*b }
 
 // heldValues returns the workspace's values that wait for trust: the ones that
 // are in all, which is merged as if the workspace were trusted, and not in now.
@@ -157,11 +147,18 @@ func heldValues(now, all *Resolved) []SourceInfo {
 	for _, s := range all.Sources {
 		value, known := Get(now, s.Key)
 		inForce := known && value == s.Value || slices.Contains(now.Sources, s)
-		if s.Scope.FromWorkspace() && !inForce {
+		if s.Scope.FromWorkspace() && !inForce && !all.overruled(s.Key) {
 			held = append(held, s)
 		}
 	}
 	return held
+}
+
+// overruled reports whether managed settings decide key alone, so that the
+// workspace's value counts for nothing, trusted or not.
+func (r *Resolved) overruled(key string) bool {
+	return r.ForceOrg != "" && key == "org" ||
+		r.AllowManagedRulesOnly && strings.HasPrefix(key, "permissions.")
 }
 
 // NotTrustedError stops a command when the workspace sets a value that the
