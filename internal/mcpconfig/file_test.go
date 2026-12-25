@@ -199,8 +199,12 @@ func TestSnippetClaudeCodeForEachSystem(t *testing.T) {
 		{"windows", `a" & b`, posix + `'a" & b'`, true},
 		{"windows", "a\u201d; b", posix + "'a\u201d; b'", true},
 		{"windows", "", posix + `''`, true},
+		{"windows", `/c dir & rem`, posix + `'/c dir & rem'`, true},
 	} {
 		got, note, err := Snippet(tc.goos, "claude-code", "tool", Server{Type: "stdio", Cmd: spaced, Args: []string{tc.arg}})
+		if tc.gitBash { // it would turn an argument such as /c into C:/
+			tc.want = "MSYS_NO_PATHCONV=1 " + tc.want
+		}
 		if err != nil || got != tc.want {
 			t.Errorf("%s, %q:\n got %s (%v)\nwant %s", tc.goos, tc.arg, got, err, tc.want)
 		}

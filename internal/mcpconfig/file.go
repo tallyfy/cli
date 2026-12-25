@@ -117,11 +117,11 @@ func Snippet(goos, client, name string, s Server) (snippet, note string, err err
 	switch client {
 	case "claude-code":
 		if s.Type == "stdio" {
-			words, note := quoteWords(goos, append([]string{name, "--", s.Cmd}, s.Args...))
-			return "claude mcp add --transport stdio " + strings.Join(words, " "), note, nil
+			snippet, note = claudeAdd(goos, "stdio", append([]string{name, "--", s.Cmd}, s.Args...))
+		} else {
+			snippet, note = claudeAdd(goos, "http", []string{name, s.URL})
 		}
-		words, note := quoteWords(goos, []string{name, s.URL})
-		return "claude mcp add --transport http " + strings.Join(words, " "), note, nil
+		return snippet, note, nil
 	case "claude-desktop", "cursor":
 		fragment := File{MCPServers: map[string]Server{name: s}}
 		data, err := json.MarshalIndent(fragment, "", "  ")
@@ -134,21 +134,25 @@ func Snippet(goos, client, name string, s Server) (snippet, note string, err err
 	}
 }
 
-// quoteWords quotes each word for the shells of goos. Windows has two, cmd.exe
-// and PowerShell, and a line has to work in both. When a word has no form that
-// does, the line is for Git Bash, and the note says so.
-func quoteWords(goos string, words []string) (quoted []string, note string) {
-	quote := posixQuote
+// claudeAdd returns the `claude mcp add` line for the shells of goos, with each
+// of words quoted. Windows has two shells, cmd.exe and PowerShell, and a line has
+// to work in both. When a word has no form that does, the line is for Git Bash,
+// and the note says so. MSYS_NO_PATHCONV=1 stops Git Bash from turning a word
+// such as /c into a Windows path.
+func claudeAdd(goos, transport string, words []string) (line, note string) {
+	line, quote := "claude mcp add --transport "+transport, posixQuote
 	if goos == "windows" {
-		quote = windowsQuote
-		if !allWindowsSafe(words) {
-			quote, note = posixQuote, "run this line in Git Bash. cmd.exe or PowerShell would change one of its values"
+		if allWindowsSafe(words) {
+			quote = windowsQuote
+		} else {
+			line = "MSYS_NO_PATHCONV=1 " + line
+			note = "run this line in Git Bash. cmd.exe or PowerShell would change one of its values"
 		}
 	}
 	for _, w := range words {
-		quoted = append(quoted, quote(w))
+		line += " " + quote(w)
 	}
-	return quoted, note
+	return line, note
 }
 
 var (
