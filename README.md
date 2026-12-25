@@ -61,7 +61,7 @@ tallyfy org use org_abc123
 
 # 3. Read.
 tallyfy blueprint list
-tallyfy blueprint get bp_123 --output json | jq '.data.title'
+tallyfy blueprint get bp_123 --output json | jq '.title'
 
 # 4. Act.
 tallyfy process launch --blueprint "Employee Onboarding" --name "Jo Smith"
