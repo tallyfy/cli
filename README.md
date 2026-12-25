@@ -88,7 +88,7 @@ tallyfy task list --process run_456
   To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh
-  for org in $(tallyfy org list --json | jq -r '.[].id'); do
+  for org in $(tallyfy org list --all --output ndjson | jq -r '.id'); do
     tallyfy blueprint import standard-sop.json --org "$org"
   done
   ```
@@ -140,7 +140,7 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
 }
 ```
 
-The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy.
+Permission rules have the form `Resource(verb)`. They cover the commands that work with your Tallyfy data: `blueprint`, `process`, `task`, `user`, `guest`, `group`, `folder`, `tag`, `org list`, `org use`, `whoami` and `api`. They do not cover the commands that set up the CLI itself, such as `login`, `config`, `mcp`, `trust` and `update`. Deny always wins, and an organization can ship non-overridable managed policy.
 
 Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
 
