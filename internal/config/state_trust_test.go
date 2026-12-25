@@ -222,11 +222,11 @@ func TestTrustCheckLeavesOtherFoldersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seen []string
-	real := lstat
-	t.Cleanup(func() { lstat = real })
+	original := lstat
+	t.Cleanup(func() { lstat = original })
 	lstat = func(name string) (fs.FileInfo, error) {
 		seen = append(seen, name)
-		return real(name)
+		return original(name)
 	}
 
 	_, statErr := os.Stat(otherCase)
