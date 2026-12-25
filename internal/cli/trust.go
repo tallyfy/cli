@@ -46,14 +46,14 @@ after the checkout.
   tallyfy trust remove    # revoke trust`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				ctx, dir, err := trustContext(cmd)
+				ctx, err := NewContext(cmd, false)
 				if err != nil {
 					return err
 				}
-				if err := config.TrustWorkspace(dir); err != nil {
+				if err := config.TrustWorkspace(ctx.Cfg.ProjectDir); err != nil {
 					return err
 				}
-				ctx.Infof("trusted workspace %s\n", dir)
+				ctx.Infof("trusted workspace %s\n", ctx.Cfg.ProjectDir)
 				return nil
 			},
 		}
@@ -103,8 +103,10 @@ func trustRemoveCmd() *cobra.Command {
 	}
 }
 
-// trustContext resolves the workspace directory: the discovered .tallyfy
-// project dir, or the current working directory when none was found.
+// trustContext resolves the workspace directory for status and remove: the
+// discovered .tallyfy project dir, or the current working directory when none
+// was found. Earlier versions could trust a folder without a .tallyfy folder,
+// and that must stay visible and removable.
 func trustContext(cmd *cobra.Command) (*Context, string, error) {
 	ctx, err := NewContext(cmd, false)
 	if err != nil {

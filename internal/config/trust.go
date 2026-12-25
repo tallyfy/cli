@@ -7,58 +7,36 @@ import (
 	"strings"
 )
 
-// canonicalWorkspace returns the cleaned absolute form of projectDir used for
-// trust comparisons.
-func canonicalWorkspace(projectDir string) (string, error) {
-	abs, err := filepath.Abs(projectDir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Clean(abs), nil
+// trusts reports whether the user trusted projectDir itself. Trusting a folder
+// says nothing about the folders above or below it.
+func (s *State) trusts(projectDir string) bool {
+	return slices.ContainsFunc(s.TrustedWorkspaces, func(w string) bool { return sameDir(w, projectDir) })
 }
 
-// WorkspaceTrusted reports whether projectDir was trusted via `tallyfy trust`
-// (an exact absolute-path match against state.json). Empty, unknown, or
-// unreadable state all resolve to untrusted.
+// WorkspaceTrusted reports whether projectDir was trusted via `tallyfy trust`.
+// Empty, unknown, or unreadable state all resolve to untrusted.
 func WorkspaceTrusted(projectDir string) bool {
 	if projectDir == "" {
 		return false
 	}
-	want, err := canonicalWorkspace(projectDir)
-	if err != nil {
-		return false
-	}
 	st, err := LoadState()
-	if err != nil {
-		return false
-	}
-	for _, w := range st.TrustedWorkspaces {
-		if filepath.Clean(w) == want {
-			return true
-		}
-	}
-	return false
+	return err == nil && st.trusts(projectDir)
 }
 
 // TrustWorkspace records projectDir (absolute) in state.json. Idempotent.
 func TrustWorkspace(projectDir string) error {
 	if projectDir == "" {
-		return fmt.Errorf("no project directory to trust (no .tallyfy directory found)")
+		return fmt.Errorf("nothing to trust: there is no .tallyfy folder here or in a folder above")
 	}
-	want, err := canonicalWorkspace(projectDir)
+	dir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
 	}
 	st, err := LoadState()
-	if err != nil {
+	if err != nil || st.trusts(dir) {
 		return err
 	}
-	for _, w := range st.TrustedWorkspaces {
-		if filepath.Clean(w) == want {
-			return nil // already trusted
-		}
-	}
-	st.TrustedWorkspaces = append(st.TrustedWorkspaces, want)
+	st.TrustedWorkspaces = append(st.TrustedWorkspaces, dir)
 	return SaveState(st)
 }
 
@@ -68,27 +46,11 @@ func UntrustWorkspace(projectDir string) error {
 	if projectDir == "" {
 		return fmt.Errorf("no project directory to untrust")
 	}
-	want, err := canonicalWorkspace(projectDir)
-	if err != nil {
-		return err
-	}
 	st, err := LoadState()
-	if err != nil {
+	if err != nil || !st.trusts(projectDir) {
 		return err
 	}
-	kept := st.TrustedWorkspaces[:0]
-	changed := false
-	for _, w := range st.TrustedWorkspaces {
-		if filepath.Clean(w) == want {
-			changed = true
-			continue
-		}
-		kept = append(kept, w)
-	}
-	if !changed {
-		return nil
-	}
-	st.TrustedWorkspaces = kept
+	st.TrustedWorkspaces = slices.DeleteFunc(st.TrustedWorkspaces, func(w string) bool { return sameDir(w, projectDir) })
 	return SaveState(st)
 }
 

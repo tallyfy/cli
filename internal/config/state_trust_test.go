@@ -120,6 +120,39 @@ func TestTrustExactPathMatchOnly(t *testing.T) {
 	}
 }
 
+// A folder keeps its trust however its path is spelled, and an entry that an
+// earlier version wrote still counts.
+func TestTrustFollowsTheFolderNotTheSpelling(t *testing.T) {
+	e := setupTestEnv(t)
+	link := filepath.Join(filepath.Dir(e.home), "link")
+	if err := os.Symlink(e.project, link); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	spellings := []string{e.project, link, e.project + "/../proj"}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(e.project), "PROJ")); err == nil {
+		spellings = append(spellings, filepath.Join(filepath.Dir(e.project), "PROJ")) // the file system ignores case
+	}
+	for _, stored := range spellings {
+		if err := SaveState(&State{TrustedWorkspaces: []string{stored}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range spellings {
+			if !WorkspaceTrusted(dir) {
+				t.Errorf("%s was trusted, but %s is not", stored, dir)
+			}
+			if err := TrustWorkspace(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st, err := LoadState(); err != nil || len(st.TrustedWorkspaces) != 1 {
+			t.Errorf("trusted folders = %v (%v), want the one entry", st.TrustedWorkspaces, err)
+		}
+		if err := UntrustWorkspace(e.project); err != nil || WorkspaceTrusted(link) {
+			t.Errorf("%s is still trusted after its trust was removed (%v)", link, err)
+		}
+	}
+}
+
 func TestWorkspaceTrustedEmptyAndErrors(t *testing.T) {
 	setupTestEnv(t)
 	if WorkspaceTrusted("") {

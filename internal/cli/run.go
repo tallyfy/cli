@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,8 +24,9 @@ func init() {
 Each saved command names a tallyfy subcommand line with {{param}} placeholders;
 --param values fill them in before the command runs in-process.
 
-A command saved in the project runs only after ` + "`tallyfy trust`" + `. Commands in
-your own ~/.tallyfy/commands always run.`,
+A command saved in the project runs only after ` + "`tallyfy trust`" + `. When the
+project and your own ~/.tallyfy/commands both have a command of that name, the
+project's one runs in a trusted project, and your own runs in any other.`,
 			Args: cobra.ArbitraryArgs,
 			// DisableFlagParsing keeps --param and target flags out of this
 			// command's own flag set; we parse --param manually and hand the rest
@@ -35,7 +37,8 @@ your own ~/.tallyfy/commands always run.`,
 				if err != nil {
 					return err
 				}
-				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir)
+				trusted := config.WorkspaceTrusted(ctx.Cfg.ProjectDir)
+				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir, trusted)
 				if err != nil {
 					return err
 				}
@@ -52,7 +55,10 @@ your own ~/.tallyfy/commands always run.`,
 				if !ok {
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
 				}
-				if sc.Source == "project" && !config.WorkspaceTrusted(ctx.Cfg.ProjectDir) {
+				if !trusted && sc.Hides != "" {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs. Run `tallyfy trust` to allow it\n", sc.Hides, name)
+				}
+				if !trusted && sc.Source == "project" {
 					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; run `tallyfy trust` to allow it"}
 				}
 				expanded, err := saved.Expand(*sc, params)

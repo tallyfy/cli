@@ -23,23 +23,36 @@ var UserHomeDir = os.UserHomeDir
 var LastWarnings []string
 
 // LoadAll reads saved commands from ~/.tallyfy/commands/*.yaml (Source
-// "user") and then <projectDir>/.tallyfy/commands/*.yaml (Source "project").
-// A project command replaces a user command with the same effective name
-// (explicit `name:` field, or the filename without .yaml when omitted).
+// "user") and <projectDir>/.tallyfy/commands/*.yaml (Source "project"). When
+// both define the same effective name (explicit `name:` field, or the filename
+// without .yaml when omitted), the project's command replaces the user's in a
+// trusted workspace, and the user's replaces the project's in any other.
 // Missing directories are fine. Invalid files are skipped with a note in
 // LastWarnings; an error is returned only when files existed but nothing
 // could be loaded.
-func LoadAll(projectDir string) ([]Command, error) {
+func LoadAll(projectDir string, trusted bool) ([]Command, error) {
 	LastWarnings = nil
 	byName := map[string]Command{}
 
-	if home, err := UserHomeDir(); err == nil && home != "" {
-		loadDir(filepath.Join(home, ".tallyfy", "commands"), "user", byName)
-	} else if err != nil {
-		LastWarnings = append(LastWarnings, "cannot resolve home directory: "+err.Error())
+	loadUser := func() {
+		if home, err := UserHomeDir(); err == nil && home != "" {
+			loadDir(filepath.Join(home, ".tallyfy", "commands"), "user", byName)
+		} else if err != nil {
+			LastWarnings = append(LastWarnings, "cannot resolve home directory: "+err.Error())
+		}
 	}
-	if projectDir != "" {
-		loadDir(filepath.Join(projectDir, ".tallyfy", "commands"), "project", byName)
+	loadProject := func() {
+		if projectDir != "" {
+			loadDir(filepath.Join(projectDir, ".tallyfy", "commands"), "project", byName)
+		}
+	}
+	// The source loaded last wins.
+	if trusted {
+		loadUser()
+		loadProject()
+	} else {
+		loadProject()
+		loadUser()
 	}
 
 	out := make([]Command, 0, len(byName))
@@ -82,8 +95,12 @@ func loadDir(dir, source string, byName map[string]Command) {
 		}
 		c.Source = source
 		c.Path = path
-		if prev, ok := byName[c.Name]; ok && prev.Source == source {
-			LastWarnings = append(LastWarnings, fmt.Sprintf("duplicate saved command %q: %s overrides %s", c.Name, path, prev.Path))
+		if prev, ok := byName[c.Name]; ok {
+			c.Hides = prev.Path
+			if prev.Source == source {
+				c.Hides = prev.Hides
+				LastWarnings = append(LastWarnings, fmt.Sprintf("duplicate saved command %q: %s overrides %s", c.Name, path, prev.Path))
+			}
 		}
 		byName[c.Name] = c
 	}

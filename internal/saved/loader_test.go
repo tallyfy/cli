@@ -39,7 +39,7 @@ func TestLoadAllUserAndProjectOverride(t *testing.T) {
 	writeCommandFile(t, home, "report.yaml", "command: process list --limit 5\n") // name defaults to "report"
 	projPath := writeCommandFile(t, proj, "onboard.yaml", "name: onboard\ndescription: project version\ncommand: task list --all\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestLoadAllNameDefaultsToFilename(t *testing.T) {
 	proj := t.TempDir()
 	writeCommandFile(t, proj, "daily-report.yaml", "command: process list\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,12 +81,33 @@ func TestLoadAllProjectDefaultNameOverridesUser(t *testing.T) {
 	writeCommandFile(t, home, "deploy.yaml", "command: user variant\n")
 	writeCommandFile(t, proj, "deploy.yaml", "command: project variant\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(cmds) != 1 || cmds[0].Source != "project" || cmds[0].Command != "project variant" {
 		t.Fatalf("filename-based override failed: %+v", cmds)
+	}
+}
+
+// In a workspace that is not trusted, the user's command keeps its name and a
+// command that only the project has is still listed.
+func TestLoadAllNotTrustedKeepsTheUsersCommand(t *testing.T) {
+	home := fakeHome(t)
+	proj := t.TempDir()
+	writeCommandFile(t, home, "deploy.yaml", "command: user variant\n")
+	hidden := writeCommandFile(t, proj, "other-file.yaml", "name: deploy\ncommand: project variant\n")
+	writeCommandFile(t, proj, "extra.yaml", "command: project only\n")
+
+	cmds, err := LoadAll(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmds) != 2 || cmds[0].Command != "user variant" || cmds[1].Command != "project only" {
+		t.Fatalf("commands = %+v, want the user's deploy and the project's extra", cmds)
+	}
+	if cmds[0].Hides != hidden || cmds[1].Hides != "" {
+		t.Errorf("hidden commands = %q and %q, want %q and none", cmds[0].Hides, cmds[1].Hides, hidden)
 	}
 }
 
@@ -97,7 +118,7 @@ func TestLoadAllSkipsInvalidFiles(t *testing.T) {
 	writeCommandFile(t, proj, "broken.yaml", "command: [unclosed\n")
 	writeCommandFile(t, proj, "nocmd.yaml", "name: nocmd\ndescription: no command line\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatalf("LoadAll should tolerate bad files when something loads: %v", err)
 	}
@@ -117,7 +138,7 @@ func TestLoadAllErrorsWhenNothingLoads(t *testing.T) {
 	home := fakeHome(t)
 	writeCommandFile(t, home, "broken.yaml", "command: [unclosed\n")
 
-	_, err := LoadAll("")
+	_, err := LoadAll("", true)
 	if err == nil {
 		t.Fatal("expected error when files exist but none load")
 	}
@@ -128,7 +149,7 @@ func TestLoadAllErrorsWhenNothingLoads(t *testing.T) {
 
 func TestLoadAllMissingDirs(t *testing.T) {
 	fakeHome(t) // no .tallyfy/commands created
-	cmds, err := LoadAll(t.TempDir())
+	cmds, err := LoadAll(t.TempDir(), true)
 	if err != nil {
 		t.Fatalf("missing dirs must not error: %v", err)
 	}
@@ -140,7 +161,7 @@ func TestLoadAllMissingDirs(t *testing.T) {
 func TestLoadAllEmptyProjectDir(t *testing.T) {
 	home := fakeHome(t)
 	writeCommandFile(t, home, "solo.yaml", "command: task list\n")
-	cmds, err := LoadAll("")
+	cmds, err := LoadAll("", true)
 	if err != nil {
 		t.Fatal(err)
 	}

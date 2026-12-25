@@ -323,21 +323,69 @@ func TestWorkspaceSavedCommandWaitsForTrust(t *testing.T) {
 	writeFile(t, ws.home, "commands/mine.yaml", saved("org_user"))
 	writeFile(t, ws.home, "commands/shared.yaml", saved("org_user"))
 	writeFile(t, ws.dir, "commands/shared.yaml", saved("org_workspace"))
+	writeFile(t, ws.dir, "commands/theirs.yaml", saved("org_workspace"))
 	// `tallyfy run` takes no global flags before the name of the command.
-	run := func(name string) result { return runBinary(t, ws.dir, ws.env(), "run", name) }
+	run := func(name, want string) result {
+		t.Helper()
+		res := runBinary(t, ws.dir, ws.env(), "run", name)
+		if res.code != 0 || res.stdout != want+"\n" {
+			t.Errorf("run %s: exit = %d, stdout = %q, want 0 and %s; stderr=%s", name, res.code, res.stdout, want, res.stderr)
+		}
+		return res
+	}
 
-	if res := run("mine"); res.code != 0 || res.stdout != "org_user\n" {
-		t.Errorf("not trusted, the user's command: exit = %d, stdout = %q; stderr=%s", res.code, res.stdout, res.stderr)
+	if res := run("mine", "org_user"); res.stderr != "" {
+		t.Errorf("not trusted, a name only the user has: stderr=%s, want nothing", res.stderr)
 	}
-	res := run("shared")
+	wantTrustHint(t, run("shared", "org_user").stderr, filepath.Join("commands", "shared.yaml"))
+	res := runBinary(t, ws.dir, ws.env(), "run", "theirs")
 	if res.code != 2 || res.stdout != "" {
-		t.Errorf("not trusted, the workspace's command: exit = %d, stdout = %q, want 2 and nothing", res.code, res.stdout)
+		t.Errorf("not trusted, a name only the workspace has: exit = %d, stdout = %q, want 2 and nothing", res.code, res.stdout)
 	}
-	wantTrustHint(t, res.stderr, "saved command shared")
+	wantTrustHint(t, res.stderr, "saved command theirs")
 
 	ws.trust(t)
-	if res := run("shared"); res.code != 0 || res.stdout != "org_workspace\n" {
-		t.Errorf("trusted, the workspace's command: exit = %d, stdout = %q; stderr=%s", res.code, res.stdout, res.stderr)
+	run("mine", "org_user")
+	run("theirs", "org_workspace")
+	if res := run("shared", "org_workspace"); res.stderr != "" {
+		t.Errorf("trusted: stderr=%s, want nothing", res.stderr)
+	}
+}
+
+// ~/.tallyfy holds the user's own settings, also when HOME reaches the home
+// folder through a symbolic link and the working folder does not.
+func TestHomeFolderIsNotAWorkspace(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.home, "settings.json", `{"baseUrl":"https://user.example"}`)
+	writeFile(t, ws.home, "commands/mine.yaml", "command: config get baseUrl\n")
+	work := filepath.Join(ws.home, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(ws.home), "link")
+	if err := os.Symlink(ws.home, link); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	res := runBinary(t, work, ws.env("HOME="+link), "run", "mine")
+	if res.code != 0 || res.stdout != "https://user.example\n" || res.stderr != "" {
+		t.Errorf("exit = %d, stdout = %q, stderr = %q, want the user's own command and settings with no warning", res.code, res.stdout, res.stderr)
+	}
+}
+
+// Trust is given to a .tallyfy folder that the user could look at, never to a
+// folder that may get one later.
+func TestTrustNeedsATallyfyFolder(t *testing.T) {
+	ws := newWorkspace(t)
+	if err := os.MkdirAll(ws.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res := ws.run(t, nil, "trust")
+	if res.code == 0 || !strings.Contains(res.stderr, "no .tallyfy folder") {
+		t.Errorf("exit = %d, stderr = %q, want a failure that says why", res.code, res.stderr)
+	}
+	writeFile(t, ws.dir, "settings.json", `{"baseUrl":"https://later.example"}`)
+	if res := ws.run(t, nil, "config", "get", "baseUrl"); strings.Contains(res.stdout, "later.example") {
+		t.Errorf("settings that arrived later apply without trust: %s", res.stdout)
 	}
 }
 

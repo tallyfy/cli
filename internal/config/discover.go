@@ -39,17 +39,26 @@ func userSettingsPath() string {
 	return filepath.Join(home, ".tallyfy", "settings.json")
 }
 
+// sameDir reports whether two paths name the same directory, however each one
+// is spelled: through a symbolic link, or in another case on a file system that
+// ignores case. A path that does not exist is compared by its text.
+func sameDir(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return os.SameFile(fa, fb)
+}
+
 // discoverProjectDir walks up from cwd looking for the nearest directory that
 // contains a .tallyfy directory and returns it as the project dir. The walk
-// stops (exclusive) at $HOME — ~/.tallyfy is the user scope, never a project —
-// and at the filesystem root.
+// stops (exclusive) at $HOME, because ~/.tallyfy is the user scope and never a
+// project, and at the filesystem root.
 func discoverProjectDir(cwd, home string) string {
 	dir := filepath.Clean(cwd)
-	if home != "" {
-		home = filepath.Clean(home)
-	}
 	for {
-		if home != "" && dir == home {
+		if home != "" && sameDir(dir, home) {
 			return ""
 		}
 		parent := filepath.Dir(dir)
