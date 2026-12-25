@@ -60,6 +60,7 @@ func TestGet(t *testing.T) {
 
 func TestListEffectiveOrderedWithScopes(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"org":"org_user","permissions":{"allow":["A(x)"]}}`)
 	e.writeProject(t, `{"org":"org_project","permissions":{"allow":["B(y)"]}}`)
 

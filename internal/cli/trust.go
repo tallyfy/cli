@@ -16,24 +16,30 @@ func init() {
 			Long: `Mark the current workspace as trusted.
 
 A workspace's .tallyfy folder can come from someone else, for example with a
-repository you cloned. Some of its settings can run a command or change where
-your requests go. The CLI ignores these until you trust the workspace:
+repository you cloned. Some of its settings can run a command, change where
+your requests go or loosen your permission rules. The CLI ignores these until
+you trust the workspace:
 
   hooks               run a command before or after an action
   auth.apiKeyHelper   runs a command that supplies the API token
   env                 environment variables for those commands
   baseUrl             the address that requests and your token are sent to
   telemetry           sends usage data to an address
+  permissions         allow and ask rules, and a less strict defaultMode
 
 This holds for .tallyfy/settings.json and .tallyfy/settings.local.json. When
 the CLI ignores one of them, it says so on stderr. The same settings always
 apply from your own ~/.tallyfy/settings.json and from managed settings.
+Deny rules and a stricter defaultMode apply from every file without trust.
 
 Commands saved in .tallyfy/commands also wait for trust. Until then,
 "tallyfy run <name>" refuses to run them.
 
 Look at the .tallyfy folder before you trust it. The workspace stays trusted
 when its files change later.
+
+"tallyfy trust" asks no question and needs no API token, so a CI job can run it
+after the checkout.
 
   tallyfy trust           # trust the current workspace
   tallyfy trust status    # is the current workspace trusted?

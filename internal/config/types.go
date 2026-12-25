@@ -52,8 +52,9 @@ func (s Scope) String() string {
 
 // FromWorkspace reports whether the scope is read from the project folder.
 // Its files may have arrived with a cloned repository, so settings that run a
-// command or change where a request goes wait for `tallyfy trust`: hooks, env,
-// auth.apiKeyHelper, baseUrl and telemetry.
+// command, change where a request goes or loosen the permission rules wait for
+// `tallyfy trust`: hooks, env, auth.apiKeyHelper, baseUrl, telemetry,
+// permissions.allow, permissions.ask and a looser permissions.defaultMode.
 func (s Scope) FromWorkspace() bool {
 	return s == ScopeProject || s == ScopeLocal
 }
@@ -80,7 +81,8 @@ type Settings struct {
 }
 
 // PermissionsBlock holds Resource(verb) rule lists. Allow/Ask/Deny MERGE
-// across scopes; DefaultMode and AllowManagedRulesOnly are scalars.
+// across scopes; DefaultMode and AllowManagedRulesOnly are scalars. From an
+// untrusted workspace only Deny and a stricter DefaultMode apply.
 type PermissionsBlock struct {
 	DefaultMode           *string  `json:"defaultMode,omitempty"` // "allow" | "ask" | "deny"
 	Allow                 []string `json:"allow,omitempty"`

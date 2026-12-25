@@ -29,15 +29,17 @@ tallyfy update
 
 ## Settings that wait for trust
 
-A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Some of its settings can run a command or change where your requests go. The CLI ignores these until you run `tallyfy trust` in that workspace:
+A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Some of its settings can run a command, change where your requests go or loosen your permission rules. The CLI ignores these until you run `tallyfy trust` in that workspace:
 
 - `hooks`, which run a command before or after an action
 - `auth.apiKeyHelper`, which runs a command that supplies the API token
 - `env`, the environment variables for those commands
 - `baseUrl`, the address that requests and your token are sent to
 - `telemetry`, which sends usage data to an address
+- `permissions.allow` and `permissions.ask`, whose rules can take away a confirmation or a block that your own settings ask for
+- `permissions.defaultMode`, when it is less strict than your own
 
-This holds for `.tallyfy/settings.json` and `.tallyfy/settings.local.json`. When the CLI ignores one of them, it says so on stderr. The same settings always apply from your user settings (`~/.tallyfy/settings.json`) and from managed settings. So do the `--base-url` flag and the `TALLYFY_BASE_URL` environment variable. The other project settings, such as `org`, `output` and `permissions`, apply without trust.
+This holds for `.tallyfy/settings.json` and `.tallyfy/settings.local.json`. When the CLI ignores one of them, it says so on stderr. The same settings always apply from your user settings (`~/.tallyfy/settings.json`) and from managed settings. So do the `--base-url` flag and the `TALLYFY_BASE_URL` environment variable. Settings that only tighten also apply without trust: `permissions.deny` and a stricter `permissions.defaultMode`. So do the other project settings, such as `org` and `output`.
 
 Commands saved in the project's `.tallyfy/commands/` also wait. Until you trust the workspace, `tallyfy run <name>` refuses to run them and says so. Commands in your own `~/.tallyfy/commands/` always run.
 

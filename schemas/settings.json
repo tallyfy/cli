@@ -26,7 +26,7 @@
     "permissions": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins.",
+      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins. From a project or local file, deny rules and a stricter defaultMode always apply. The rest applies only after `tallyfy trust`.",
       "properties": {
         "defaultMode": {
           "type": "string",

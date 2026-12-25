@@ -233,3 +233,53 @@ func TestWorkspaceSavedCommandWaitsForTrust(t *testing.T) {
 		t.Errorf("trusted, the workspace's command: exit = %d, stdout = %q; stderr=%s", res.code, res.stdout, res.stderr)
 	}
 }
+
+// Until the workspace is trusted, its files can tighten the user's permission
+// rules and cannot loosen them. Exit code 4 means that a rule blocked the
+// command.
+func TestWorkspacePermissionsWaitForTrust(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	cases := []struct {
+		name, user, workspace string
+		yes                   bool   // pass --yes, which answers a confirmation
+		held                  string // the setting that waits, "" when none does
+		before, after         int    // exit codes, not trusted and trusted
+	}{
+		{"allow rule over the user's ask rule", `"ask":["Task(complete)"]`, `"allow":["Task(complete)"]`, false, "permissions.allow", 4, 0},
+		{"looser default mode", `"defaultMode":"ask"`, `"defaultMode":"allow"`, false, "permissions.defaultMode", 4, 0},
+		{"ask rule over the user's deny mode", `"defaultMode":"deny"`, `"ask":["Task(complete)"]`, true, "permissions.ask", 4, 0},
+		{"deny rule", `"allow":["Task(complete)"]`, `"deny":["Task(complete)"]`, true, "", 4, 4},
+		{"the user's own allow rule", `"allow":["Task(complete)"]`, `"deny":["Tag(delete)"]`, false, "", 0, 0},
+		{"stricter default mode", `"defaultMode":"ask"`, `"defaultMode":"deny"`, true, "", 4, 4},
+	}
+	for _, file := range workspaceFiles {
+		for _, tc := range cases {
+			t.Run(file+"/"+tc.name, func(t *testing.T) {
+				ws := newWorkspace(t)
+				writeFile(t, ws.home, "settings.json", `{"permissions":{`+tc.user+`}}`)
+				writeFile(t, ws.dir, file, `{"permissions":{`+tc.workspace+`}}`)
+				args := []string{"--org", "org_test", "--no-input", "--base-url", srv.URL, "--api-key", e2eToken}
+				if tc.yes {
+					args = append(args, "--yes")
+				}
+				args = append(args, "task", "complete", "task_1", "--process", "run_1")
+
+				res := runBinary(t, ws.dir, ws.env(), args...)
+				if res.code != tc.before {
+					t.Errorf("not trusted: exit = %d, want %d; stderr=%s", res.code, tc.before, res.stderr)
+				}
+				if tc.held != "" {
+					wantTrustHint(t, res.stderr, tc.held)
+				} else if strings.Contains(res.stderr, "tallyfy trust") {
+					t.Errorf("not trusted: nothing is held, but stderr=%s", res.stderr)
+				}
+
+				ws.trust(t)
+				if res = runBinary(t, ws.dir, ws.env(), args...); res.code != tc.after {
+					t.Errorf("trusted: exit = %d, want %d; stderr=%s", res.code, tc.after, res.stderr)
+				}
+			})
+		}
+	}
+}

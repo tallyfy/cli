@@ -516,16 +516,26 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 	if s.Permissions != nil {
 		pb := s.Permissions
 		if pb.DefaultMode != nil {
-			if validDefaultModes[*pb.DefaultMode] {
-				r.PermissionDefaultMode = *pb.DefaultMode
-				tr.setScalar("permissions.defaultMode", r.PermissionDefaultMode, ly.scope, ly.file)
-			} else {
+			switch {
+			case !validDefaultModes[*pb.DefaultMode]:
 				*warnings = append(*warnings, fmt.Sprintf(
 					"%s: invalid permissions.defaultMode %q (valid: allow, ask, deny); entry ignored", ly.file, *pb.DefaultMode))
+			case looserMode(*pb.DefaultMode, r.PermissionDefaultMode) && held("permissions.defaultMode"):
+				// The stricter mode that is already set stays.
+			default:
+				r.PermissionDefaultMode = *pb.DefaultMode
+				tr.setScalar("permissions.defaultMode", r.PermissionDefaultMode, ly.scope, ly.file)
 			}
 		}
-		appendRules(&r.Allow, pb.Allow, "permissions.allow", ly, tr)
-		appendRules(&r.Ask, pb.Ask, "permissions.ask", ly, tr)
+		// An allow rule can take away a confirmation, and an ask rule can open
+		// what a "deny" default mode blocks. A deny rule only tightens, so it
+		// never waits for trust.
+		if len(pb.Allow) > 0 && !held("permissions.allow") {
+			appendRules(&r.Allow, pb.Allow, "permissions.allow", ly, tr)
+		}
+		if len(pb.Ask) > 0 && !held("permissions.ask") {
+			appendRules(&r.Ask, pb.Ask, "permissions.ask", ly, tr)
+		}
 		appendRules(&r.Deny, pb.Deny, "permissions.deny", ly, tr)
 		if pb.AllowManagedRulesOnly != nil && !managedOnly("permissions.allowManagedRulesOnly") {
 			r.AllowManagedRulesOnly = *pb.AllowManagedRulesOnly
@@ -633,6 +643,12 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		appendStrings(&r.DeniedMcpServers, s.DeniedMcpServers, "deniedMcpServers", ly, tr)
 	}
 	return nil
+}
+
+// looserMode reports whether default mode a lets more through than b.
+func looserMode(a, b string) bool {
+	order := []string{"allow", "ask", "deny"}
+	return slices.Index(order, a) < slices.Index(order, b)
 }
 
 // appendRules merges permission rules: append in scope order, de-dup on the

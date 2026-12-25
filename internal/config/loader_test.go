@@ -155,6 +155,7 @@ func TestIndividualFlagsBeatSettingsArg(t *testing.T) {
 
 func TestListMergeOrderDedupeScopeStamping(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"permissions":{"allow":["Blueprint(list)","Process(list)"]},"mcp":{"enabledServers":["tallyfy"]}}`)
 	e.writeProject(t, `{"permissions":{"allow":["Process(list)","Task(list)"]},"mcp":{"enabledServers":["tallyfy","extra"]}}`)
 	e.writeManaged(t, "managed-settings.json", `{"permissions":{"allow":["Org(read)"]}}`)
@@ -320,14 +321,16 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 }
 
 // Until the workspace is trusted, a held key keeps the user's value and the
-// load warns about it, whichever of the two workspace files sets it. org is
-// not a held key, so it applies either way.
+// load warns about it, whichever of the two workspace files sets it. org and
+// permissions.deny are not held keys, so they apply either way.
 func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 	const (
 		user = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"},
-			"env":{"PATH":"/user"},"telemetry":{"enabled":false,"endpoint":"https://user.example/t"}}`
+			"env":{"PATH":"/user"},"telemetry":{"enabled":false,"endpoint":"https://user.example/t"},
+			"permissions":{"defaultMode":"ask","allow":["Task(list)"]}}`
 		workspace = `{"org":"org_ws","baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper"},
-			"env":{"PATH":"/ws"},"telemetry":{"enabled":true,"endpoint":"https://ws.example/t"}}`
+			"env":{"PATH":"/ws"},"telemetry":{"enabled":true,"endpoint":"https://ws.example/t"},
+			"permissions":{"defaultMode":"allow","allow":["Tag(create)"],"ask":["Tag(list)"],"deny":["Tag(delete)"]}}`
 	)
 	held := []struct{ setting, key, user, workspace string }{
 		{"baseUrl", "baseUrl", "https://user.example", "https://ws.example"},
@@ -335,6 +338,9 @@ func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 		{"env", "env.PATH", "/user", "/ws"},
 		{"telemetry", "telemetry.enabled", "false", "true"},
 		{"telemetry", "telemetry.endpoint", "https://user.example/t", "https://ws.example/t"},
+		{"permissions.defaultMode", "permissions.defaultMode", "ask", "allow"},
+		{"permissions.allow", "permissions.allow", `["Task(list)"]`, `["Task(list)","Tag(create)"]`},
+		{"permissions.ask", "permissions.ask", `[]`, `["Tag(list)"]`},
 	}
 	for name, write := range map[string]func(*testEnv, *testing.T, string) string{
 		"project": (*testEnv).writeProject,
@@ -363,6 +369,9 @@ func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 			}
 			if before.Org != "org_ws" {
 				t.Errorf("not trusted: org = %q, want org_ws", before.Org)
+			}
+			if got, _ := Get(before, "permissions.deny"); got != `["Tag(delete)"]` {
+				t.Errorf("not trusted: permissions.deny = %s, want the workspace's rule", got)
 			}
 			if len(after.Warnings) != 0 {
 				t.Errorf("trusted: unexpected warnings %v", after.Warnings)
