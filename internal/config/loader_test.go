@@ -751,37 +751,62 @@ func TestHooksMergeAndScopeStamp(t *testing.T) {
 	}
 }
 
-// A hook that the workspace repeats from the user's own or managed settings runs
-// once, and it does not wait for workspace trust.
-func TestRepeatedHookKeepsTheScopeThatNeedsNoTrust(t *testing.T) {
-	const hook = `{"hooks":{"PreLaunch":[{"command":"echo same"}]}}`
-	for _, trusted := range []bool{false, true} {
-		t.Run(fmt.Sprintf("trusted=%t", trusted), func(t *testing.T) {
-			e := setupTestEnv(t)
-			if trusted {
-				e.trust(t)
+// An entry that several files list applies once, and it counts as coming from
+// the file that asks the least of the user: managed settings first, so that
+// allowManagedRulesOnly sees the rule, then any file outside the project
+// folder, so that the entry does not wait for trust.
+func TestRepeatedEntryScope(t *testing.T) {
+	entries := []struct {
+		key, value, json string
+		scopes           func(*Resolved) []Scope
+	}{
+		{"hooks.PreLaunch", "echo same", `{"hooks":{"PreLaunch":[{"command":"echo same"}]}}`, func(r *Resolved) (out []Scope) {
+			for _, h := range r.Hooks["PreLaunch"] {
+				out = append(out, h.Scope)
 			}
-			// check loads the settings and asserts the one hook's scope.
-			check := func(o Overrides, want Scope) {
-				t.Helper()
-				if got := mustLoad(t, o).Hooks["PreLaunch"]; len(got) != 1 || got[0].Scope != want {
-					t.Errorf("PreLaunch hooks = %+v, want one from the %v scope", got, want)
+			return out
+		}},
+		{"permissions.allow", "Tag(list)", `{"permissions":{"allow":["Tag(list)"]}}`, func(r *Resolved) (out []Scope) {
+			for _, a := range r.Allow {
+				out = append(out, a.Scope)
+			}
+			return out
+		}},
+	}
+	for _, en := range entries {
+		for _, trusted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s trusted=%t", en.key, trusted), func(t *testing.T) {
+				e := setupTestEnv(t)
+				if trusted {
+					e.trust(t)
 				}
-			}
-			e.writeProject(t, hook)
-			e.writeLocal(t, hook)
-			if trusted {
-				check(Overrides{}, ScopeProject)
-			}
-			check(Overrides{SettingsArg: hook}, ScopeFlags)
-			managed := e.writeManaged(t, "managed-settings.json", hook)
-			check(Overrides{}, ScopeManaged)
-			if err := os.Remove(managed); err != nil {
-				t.Fatal(err)
-			}
-			e.writeUser(t, hook)
-			check(Overrides{}, ScopeUser)
-		})
+				// check asserts the scope and the file of the one entry.
+				check := func(o Overrides, scope Scope, file string) {
+					t.Helper()
+					r := mustLoad(t, o)
+					if got := en.scopes(r); !slices.Equal(got, []Scope{scope}) {
+						t.Errorf("scopes = %v, want one from %v", got, scope)
+					}
+					want := SourceInfo{Key: en.key, Value: en.value, Scope: scope, File: file}
+					if !slices.Contains(r.Sources, want) {
+						t.Errorf("the sources lack %+v: %+v", want, r.Sources)
+					}
+					if len(r.Warnings) != 0 {
+						t.Errorf("nothing waits for trust, but the warnings are %q", r.Warnings)
+					}
+				}
+				project := e.writeProject(t, en.json)
+				e.writeLocal(t, en.json)
+				if trusted {
+					check(Overrides{}, ScopeProject, project)
+				}
+				check(Overrides{SettingsArg: en.json}, ScopeFlags, "(--settings inline)")
+				user := e.writeUser(t, en.json)
+				check(Overrides{}, ScopeUser, user)
+				managed := e.writeManaged(t, "managed-settings.json", en.json)
+				check(Overrides{}, ScopeManaged, managed)
+			})
+		}
 	}
 }
 

@@ -572,11 +572,7 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 	for _, ev := range sortedKeys(s.Hooks) {
 		for _, h := range s.Hooks[ev] {
 			if i := slices.IndexFunc(r.Hooks[ev], h.sameAs); i >= 0 {
-				// De-dup: the first occurrence stays. A repeat from outside the
-				// project folder makes it run without workspace trust.
-				if first := &r.Hooks[ev][i]; first.Scope.FromWorkspace() && !ly.scope.FromWorkspace() {
-					first.Scope = ly.scope
-				}
+				tr.repeat("hooks."+ev, hookDesc(h), &r.Hooks[ev][i].Scope, ly)
 				continue
 			}
 			h.Scope = ly.scope
@@ -661,17 +657,11 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 }
 
 // appendRules merges permission rules: append in scope order, de-dup on the
-// raw rule text preserving the first occurrence (and its scope).
+// raw rule text.
 func appendRules(dst *[]Rule, raws []string, key string, ly layer, tr *sourceTracker) {
 	for _, raw := range raws {
-		dup := false
-		for _, ex := range *dst {
-			if ex.Raw == raw {
-				dup = true
-				break
-			}
-		}
-		if dup {
+		if i := slices.IndexFunc(*dst, func(ru Rule) bool { return ru.Raw == raw }); i >= 0 {
+			tr.repeat(key, raw, &(*dst)[i].Scope, ly)
 			continue
 		}
 		*dst = append(*dst, Rule{Raw: raw, Scope: ly.scope})
@@ -732,6 +722,22 @@ func (t *sourceTracker) setScalar(key, value string, scope Scope, file string) {
 
 func (t *sourceTracker) addList(key, value string, scope Scope, file string) {
 	t.lists = append(t.lists, SourceInfo{Key: key, Value: value, Scope: scope, File: file})
+}
+
+// repeat handles a rule or hook that ly lists and an earlier layer, *first,
+// already did. The entry stays where it is and keeps its first scope, with two
+// exceptions. Managed settings take it over, so that it counts as managed. Any
+// other settings from outside the project folder take it over from the project
+// folder, so that it does not wait for trust.
+func (t *sourceTracker) repeat(key, value string, first *Scope, ly layer) {
+	if ly.scope != ScopeManaged && (!first.FromWorkspace() || ly.scope.FromWorkspace()) {
+		return
+	}
+	i := slices.IndexFunc(t.lists, func(s SourceInfo) bool {
+		return s.Key == key && s.Value == value && s.Scope == *first
+	})
+	t.lists[i].Scope, t.lists[i].File = ly.scope, ly.file
+	*first = ly.scope
 }
 
 // finalize returns all provenance entries sorted by key (stable, so list
