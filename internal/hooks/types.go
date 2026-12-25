@@ -5,7 +5,8 @@
 // Exit 0 = proceed. Non-zero on a Pre* event = block the command (CLI exit 8),
 // surfacing the hook's stderr. Post*/SessionStart/ConfigChange/Error hooks are
 // advisory: non-zero logs a warning. HTTP hooks POST the same JSON; a non-2xx
-// blocks Pre* events. HTTP hook URLs must pass the allowlist.
+// blocks Pre* events. HTTP hook URLs must pass Options.AllowedHTTPHosts. No
+// setting fills that list, so HTTP hooks do not run in this version.
 //
 // Security: hooks from user and managed settings and from --settings always
 // run. Hooks from a project's .tallyfy/settings.json and settings.local.json

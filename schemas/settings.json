@@ -9,12 +9,12 @@
     "$schema": { "type": "string" },
     "org": {
       "type": "string",
-      "description": "Default organization ID. Override per command with --org."
+      "description": "Default organization ID. Override per command with --org. In a project or local file it applies only after `tallyfy trust`. Until then, a command that acts in an organization stops when yours is another one."
     },
     "baseUrl": {
       "type": "string",
       "format": "uri",
-      "description": "API base URL. Defaults to https://api.tallyfy.com. In a project or local file it applies only after `tallyfy trust`.",
+      "description": "API base URL. Defaults to https://api.tallyfy.com. In a project or local file it applies only after `tallyfy trust`. Until then, a command that sends requests stops when yours is another one.",
       "default": "https://api.tallyfy.com"
     },
     "output": {
@@ -26,7 +26,7 @@
     "permissions": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins. From a project or local file, deny rules and a stricter defaultMode always apply. The rest applies only after `tallyfy trust`.",
+      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins. Until `tallyfy trust`, a project or local file can only tighten the rules: allow rules and a less strict defaultMode wait, and so do ask rules when the default mode is deny.",
       "properties": {
         "defaultMode": {
           "type": "string",
@@ -51,7 +51,7 @@
         },
         "allowManagedRulesOnly": {
           "type": "boolean",
-          "description": "Managed scope only: ignore all non-managed allow rules (lockdown)."
+          "description": "Managed scope only: ignore all non-managed allow rules (lockdown). Never applies from another file, trusted or not."
         }
       }
     },
@@ -67,7 +67,7 @@
     },
     "hooks": {
       "type": "object",
-      "description": "Lifecycle hooks keyed by event name (PreLaunch, PostComplete, PreDelete, and so on). Hooks merge across scopes. Hooks from a project or local file run only after `tallyfy trust`.",
+      "description": "Lifecycle hooks keyed by event name (PreLaunch, PostComplete, PreDelete, and so on). Hooks merge across scopes. Hooks from a project or local file run only after `tallyfy trust`. Until then they are skipped with a warning, and the command carries on.",
       "additionalProperties": {
         "type": "array",
         "items": {
@@ -84,7 +84,7 @@
               "default": "exec"
             },
             "command": { "type": "string", "description": "Exec hooks: the command to run." },
-            "url": { "type": "string", "description": "HTTP hooks: the endpoint to POST to (must pass the host allowlist)." }
+            "url": { "type": "string", "description": "HTTP hooks: the endpoint to POST to. HTTP hooks do not run in this version." }
           }
         }
       }
@@ -105,7 +105,7 @@
         },
         "apiKeyHelper": {
           "type": "string",
-          "description": "Path to a script that prints a token on stdout. In a project or local file it applies only after `tallyfy trust`."
+          "description": "Shell command line that prints a token on stdout. Ignored in --settings. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one."
         },
         "forceOrg": {
           "type": "string",
@@ -116,7 +116,7 @@
     "telemetry": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS. In a project or local file it applies only after `tallyfy trust`.",
+      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS. Before `tallyfy trust`, a project or local file can only turn it off.",
       "properties": {
         "enabled": { "type": "boolean", "default": false },
         "endpoint": { "type": "string", "format": "uri" }
@@ -126,7 +126,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "channel": { "type": "string", "enum": ["stable", "latest"], "default": "stable" },
+        "channel": {
+          "type": "string",
+          "enum": ["stable", "latest"],
+          "description": "Releases that `tallyfy update` installs. In a project or local file it applies only after `tallyfy trust`.",
+          "default": "stable"
+        },
         "autoUpdate": { "type": "boolean", "default": true }
       }
     },

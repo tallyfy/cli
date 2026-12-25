@@ -29,23 +29,47 @@ tallyfy update
 
 ## Settings that wait for trust
 
-A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Some of its settings can run a command, change where your requests go or loosen your permission rules. The CLI ignores these until you run `tallyfy trust` in that workspace:
+A project's `.tallyfy/` folder can come from someone else, for example with a repository you cloned. Until you run `tallyfy trust` in that project, its `settings.json` and `settings.local.json` can only make the CLI stricter. They cannot run a program, loosen one of your rules, or change where your requests go or who sends them.
+
+### What happens until you trust a project
+
+The CLI skips these settings, prints a warning on stderr and carries on with your own:
 
 - `hooks`, which run a command before or after an action
-- `auth.apiKeyHelper`, which runs a command that supplies the API token
-- `env`, the environment variables for those commands
-- `baseUrl`, the address that requests and your token are sent to
-- `telemetry`, which sends usage data to an address
-- `permissions.allow` and `permissions.ask`, whose rules can take away a confirmation or a block that your own settings ask for
+- `env`, the environment variables for hooks and for `auth.apiKeyHelper`
+- `permissions.allow`, whose rules let a command through without a question
 - `permissions.defaultMode`, when it is less strict than your own
+- `telemetry.enabled` set to `true`, and `telemetry.endpoint`, the address for usage data
+- `update.channel`, which chooses the releases that `tallyfy update` installs
 
-This holds for `.tallyfy/settings.json` and `.tallyfy/settings.local.json`. When the CLI ignores one of them, it says so on stderr. The same settings always apply from your user settings (`~/.tallyfy/settings.json`) and from managed settings. So do the `--base-url` flag and the `TALLYFY_BASE_URL` environment variable. Settings that only tighten also apply without trust: `permissions.deny` and a stricter `permissions.defaultMode`. So do the other project settings, such as `org` and `output`.
+A skipped hook does not stop the command. If a project uses a `Pre` hook to block an action, the action goes ahead until you trust the project.
 
-Commands saved in the project's `.tallyfy/commands/` also wait. Until you trust the workspace, `tallyfy run <name>` refuses to run them and says so. Commands in your own `~/.tallyfy/commands/` always run.
+A command that needs one of these settings stops with exit code 2. It does not go on with your own value, because it would then act somewhere, or as someone, that the project does not mean:
 
-Trust belongs to the folder. The workspace stays trusted when its files change later, so look at the `.tallyfy/` folder after you pull a change to it. `tallyfy trust remove` takes the trust away.
+- `baseUrl`, the address that requests and your token are sent to. To name the address yourself, pass `--base-url` or set `TALLYFY_BASE_URL`.
+- `org`, the organization that the command acts in. To name it yourself, pass `--org`.
+- `auth.apiKeyHelper`, the command that supplies the API token. To supply the token yourself, pass `--api-key` or set `TALLYFY_API_TOKEN`.
 
-HTTP hooks must additionally pass a configured host allowlist, which is re-checked on every redirect hop.
+Nothing stops when the project names the value you already use. Commands that send no request, such as `tallyfy config` and `tallyfy trust`, do not stop either.
+
+These settings apply at once, because they only tighten your own: `permissions.deny`, `permissions.ask`, a stricter `permissions.defaultMode`, and `telemetry.enabled` set to `false`. There is one exception. When the default mode is `deny`, ask rules wait for trust, because there they would open what is blocked.
+
+Two more files of the project wait:
+
+- `.tallyfy/commands/`: `tallyfy run <name>` refuses a command that only the project has. When your own `~/.tallyfy/commands/` has a command of that name, yours runs, and a warning says that the project's one was skipped.
+- `.tallyfy/mcp.json`: `tallyfy mcp snippet` refuses to print a line for you to paste.
+
+Your user settings (`~/.tallyfy/settings.json`), managed settings, flags and environment variables need no trust. Keys that only managed settings can set, such as `permissions.allowManagedRulesOnly`, never apply from a project, trusted or not.
+
+### What trust covers
+
+Trust belongs to the path of the project folder. It stays when the files change, and also when you delete the folder and put another repository at the same path. Whatever arrives there later is trusted, so look at the `.tallyfy/` folder each time a change to it comes in. `tallyfy trust remove` takes the trust away.
+
+In CI, run `tallyfy trust` only for branches that the repository's owners control. For a build of someone else's change, such as a pull request from a fork, name the values yourself with `--base-url` or `TALLYFY_BASE_URL`, `--org`, and `--api-key` or `TALLYFY_API_TOKEN`. On a runner that keeps its home folder, trust lasts from one job to the next, so it also covers later builds in the same path.
+
+### HTTP hooks
+
+Hooks of type `http` do not run in this version, from any settings file. They need a list of allowed hosts, and no setting can fill it. The CLI skips them with a warning, and the command carries on.
 
 ## Unsigned binaries
 

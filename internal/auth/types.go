@@ -63,7 +63,9 @@ type HelperResult struct {
 type Resolver interface {
 	// Resolve applies the precedence chain. apiKeyFlag is the --api-key value
 	// ("" when absent). cfg supplies APIKeyHelper (already trust-filtered by
-	// the config loader) and Env for the helper subprocess.
+	// the config loader) and Env for the helper subprocess. A helper that waits
+	// for trust is a *config.NotTrustedError, unless the flag or the environment
+	// supplies the token.
 	Resolve(cfg *config.Resolved, apiKeyFlag string) (*Credential, error)
 }
 

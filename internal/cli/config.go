@@ -19,7 +19,11 @@ func init() {
 
 Settings merge across six scopes (defaults < user < project < local < flags
 < managed). Scalars override; list keys (permissions, hooks, MCP servers)
-merge. Use ` + "`config list --show-sources`" + ` to see which file set each value.`,
+merge. Use ` + "`config list --show-sources`" + ` to see which file set each value.
+
+Until you run ` + "`tallyfy trust`" + ` in a project, its two files (project and local
+scope) can only make the CLI stricter. ` + "`config list`, `config get` and `doctor`" + `
+mark a value that waits for trust.`,
 		}
 		cmd.AddCommand(configGetCmd(), configSetCmd(), configListCmd())
 		root.AddCommand(cmd)

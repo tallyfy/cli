@@ -110,7 +110,7 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 |------|---------|
 | 0 | Success |
 | 1 | Generic error |
-| 2 | Usage or bad flags |
+| 2 | Usage or bad flags, or a project value that waits for `tallyfy trust` |
 | 3 | Authentication error |
 | 4 | Blocked by a permission rule |
 | 5 | Not found |
@@ -137,7 +137,7 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
 }
 ```
 
-Some settings in a project's `.tallyfy/` folder can run a command, change where your requests go or loosen your permission rules. The CLI ignores these until you run `tallyfy trust` in that project. [SECURITY.md](SECURITY.md) lists them.
+A project's `.tallyfy/` folder can come from someone else, so until you run `tallyfy trust` in that project its settings can only make the CLI stricter. Allow rules, hooks and other settings that loosen your own or run a program are skipped with a warning, and a skipped hook does not stop the command. When the project names a `baseUrl`, an `org` or an `auth.apiKeyHelper` other than yours, a command that needs it stops with exit code 2 and says how to go on. [SECURITY.md](SECURITY.md) has the whole list, and what to do in CI.
 
 The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. When you are stuck:
 
