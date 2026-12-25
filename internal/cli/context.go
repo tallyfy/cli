@@ -120,13 +120,17 @@ func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
 	}
 
 	if needsAuth {
+		baseURL, err := ctx.RequireBaseURL()
+		if err != nil {
+			return nil, err
+		}
 		cred, err := auth.NewResolver().Resolve(cfg, f.APIKey)
 		if err != nil {
 			return nil, err
 		}
 		ctx.Cred = cred
 		opts := tallyfy.Options{
-			BaseURL:   cfg.BaseURL,
+			BaseURL:   baseURL,
 			Token:     cred.Token,
 			UserAgent: fmt.Sprintf("tallyfy-cli/%s (%s/%s)", version.Version, runtime.GOOS, runtime.GOARCH),
 		}
@@ -148,8 +152,20 @@ func effectiveOrg(cfg *config.Resolved) string {
 	return cfg.Org
 }
 
-// RequireOrg errors with a helpful message when no org context exists.
+// RequireBaseURL returns the address to send requests to. It errors when the
+// workspace names another one that waits for trust.
+func (c *Context) RequireBaseURL() (string, error) {
+	return c.Cfg.BaseURL, c.Cfg.StopIfHeld("baseUrl", "pass --base-url or set "+config.EnvBaseURL)
+}
+
+// RequireOrg errors with a helpful message when no org context exists, or when
+// the workspace names another org that waits for trust.
 func (c *Context) RequireOrg() (string, error) {
+	if c.Cfg.ForceOrg == "" {
+		if err := c.Cfg.StopIfHeld("org", "pass --org"); err != nil {
+			return "", err
+		}
+	}
 	if c.Org == "" {
 		return "", fmt.Errorf("no organization selected: pass --org <id>, run `tallyfy org use <id>`, or set \"org\" in settings")
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/tallyfy/cli/internal/auth"
+	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/hooks"
 	"github.com/tallyfy/cli/internal/permissions"
 	"github.com/tallyfy/cli/pkg/tallyfy"
@@ -61,6 +62,10 @@ func exitCodeFor(err error) int {
 	}
 	var ue *UsageError
 	if errors.As(err, &ue) {
+		return ExitUsage
+	}
+	var nt *config.NotTrustedError
+	if errors.As(err, &nt) {
 		return ExitUsage
 	}
 	var nc auth.ErrNoCredential

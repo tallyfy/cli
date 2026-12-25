@@ -100,7 +100,7 @@ func UntrustWorkspace(projectDir string) error {
 // Ask rules are not handled here, because they depend on the final default
 // mode: see merge.
 func (s Settings) withoutTrust(ownMode string) *Settings {
-	s.BaseURL, s.Hooks, s.Env = nil, nil, nil
+	s.Org, s.BaseURL, s.Hooks, s.Env = nil, nil, nil, nil
 	if s.Permissions != nil {
 		p := *s.Permissions
 		p.Allow = nil
@@ -150,6 +150,30 @@ func heldValues(now, all *Resolved) []SourceInfo {
 		}
 	}
 	return held
+}
+
+// NotTrustedError stops a command when the workspace sets a value that the
+// command needs, and that value waits for trust. Going on with the user's own
+// value would act somewhere, or as someone, that the project does not mean.
+type NotTrustedError struct {
+	Held    SourceInfo
+	Instead string // how the user names a value of their own
+}
+
+func (e *NotTrustedError) Error() string {
+	return fmt.Sprintf("%s sets %s to %q, and this workspace is not trusted. Run `tallyfy trust` to use that value, or %s to choose your own",
+		e.Held.File, e.Held.Key, e.Held.Value, e.Instead)
+}
+
+// StopIfHeld returns a *NotTrustedError when the workspace's value for key
+// waits for trust.
+func (r *Resolved) StopIfHeld(key, instead string) error {
+	for _, h := range r.Held {
+		if h.Key == key {
+			return &NotTrustedError{Held: h, Instead: instead}
+		}
+	}
+	return nil
 }
 
 // heldWarnings says once for each settings file which settings wait for trust.

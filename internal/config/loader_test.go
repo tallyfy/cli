@@ -329,11 +329,11 @@ func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 	const (
 		user = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"},
 			"env":{"PATH":"/user"},"telemetry":{"enabled":false,"endpoint":"https://user.example/t"},
-			"update":{"channel":"stable"},"hooks":{"PreLaunch":[{"command":"user-hook"}]},
+			"org":"org_user","update":{"channel":"stable"},"hooks":{"PreLaunch":[{"command":"user-hook"}]},
 			"permissions":{"defaultMode":"ask","allow":["Task(list)"]}}`
 		workspace = `{"baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper"},
 			"env":{"PATH":"/ws"},"telemetry":{"enabled":true,"endpoint":"https://ws.example/t"},
-			"update":{"channel":"latest"},"hooks":{"PreLaunch":[{"command":"ws-hook"}]},
+			"org":"org_ws","update":{"channel":"latest"},"hooks":{"PreLaunch":[{"command":"ws-hook"}]},
 			"permissions":{"defaultMode":"allow","allow":["Tag(create)"]}}`
 	)
 	held := []struct{ key, user, workspace string }{
@@ -341,13 +341,14 @@ func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
 		{"baseUrl", "https://user.example", "https://ws.example"},
 		{"env.PATH", "/user", "/ws"},
 		{"hooks", `{"PreLaunch":[{"command":"user-hook"}]}`, `{"PreLaunch":[{"command":"user-hook"},{"command":"ws-hook"}]}`},
+		{"org", "org_user", "org_ws"},
 		{"permissions.allow", `["Task(list)"]`, `["Task(list)","Tag(create)"]`},
 		{"permissions.defaultMode", "ask", "allow"},
 		{"telemetry.enabled", "false", "true"},
 		{"telemetry.endpoint", "https://user.example/t", "https://ws.example/t"},
 		{"update.channel", "stable", "latest"},
 	}
-	const names = "auth.apiKeyHelper, baseUrl, env, hooks, permissions.allow, permissions.defaultMode, telemetry.enabled, telemetry.endpoint, update.channel"
+	const names = "auth.apiKeyHelper, baseUrl, env, hooks, org, permissions.allow, permissions.defaultMode, telemetry.enabled, telemetry.endpoint, update.channel"
 	for name, write := range workspaceWriters {
 		t.Run(name, func(t *testing.T) {
 			e := setupTestEnv(t)
@@ -418,6 +419,8 @@ func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 			key: "baseUrl", want: "https://same.example"},
 		{name: "the user's own rule", user: `{"permissions":{"allow":["Tag(list)"]}}`, project: `{"permissions":{"allow":["Tag(list)"]}}`,
 			key: "permissions.allow", want: `["Tag(list)"]`},
+		{name: "an org when the user chose none", project: `{"org":"org_ws"}`,
+			key: "org", want: "", waits: "org"},
 		{name: "a value the user chose with a flag", project: `{"baseUrl":"https://ws.example"}`, overrides: Overrides{BaseURL: "https://flag.example"},
 			key: "baseUrl", want: "https://flag.example"},
 	}
@@ -444,6 +447,7 @@ func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
 
 func TestInlineSettingsBeatsLocalLosesToManaged(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeLocal(t, `{"org":"org_local"}`)
 
 	r := mustLoad(t, Overrides{SettingsArg: `{"org":"org_inline"}`})
@@ -503,6 +507,7 @@ func TestBaseURLEnv(t *testing.T) {
 
 func TestInvalidJSONFileSkippedWithWarning(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	userPath := e.writeUser(t, `{ this is not json`)
 	e.writeProject(t, `{"org":"org_project"}`)
 

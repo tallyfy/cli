@@ -118,34 +118,64 @@ func TestWorkspaceHookWaitsForTrust(t *testing.T) {
 	}
 }
 
+// wantStop fails the test unless res refused to go on because the workspace's
+// value for key waits for trust. The message names the ways on.
+func wantStop(t *testing.T, res result, key string, waysOn ...string) {
+	t.Helper()
+	line, _, _ := strings.Cut(res.stderr[max(strings.Index(res.stderr, "tallyfy: "), 0):], "\n")
+	if res.code != 2 || res.stdout != "" {
+		t.Errorf("exit = %d, stdout = %q, want 2 and nothing", res.code, res.stdout)
+	}
+	for _, want := range append([]string{"tallyfy: ", key, ".tallyfy", "`tallyfy trust`"}, waysOn...) {
+		if !strings.Contains(line, want) {
+			t.Errorf("the refusal does not name %q: %s", want, res.stderr)
+		}
+	}
+}
+
 func TestWorkspaceKeyHelperWaitsForTrust(t *testing.T) {
-	_, srv := newMockAPI()
-	defer srv.Close()
 	for _, file := range workspaceFiles {
 		t.Run(file, func(t *testing.T) {
+			listener := newRequestLog(t, 201)
 			ws := newWorkspace(t)
 			helper := func(name string) string {
-				return fmt.Sprintf(`{"auth":{"apiKeyHelper":%q}}`, "echo "+name+" >> '"+ws.log+"'; echo "+e2eToken)
+				return fmt.Sprintf(`{"auth":{"apiKeyHelper":%q}}`, "echo "+name+" >> '"+ws.log+"'; echo "+name+"-token")
 			}
 			writeFile(t, ws.home, "settings.json", helper("user"))
 			writeFile(t, ws.dir, file, helper("workspace"))
-
-			res := ws.run(t, nil, "--base-url", srv.URL, "whoami")
-			if got := ws.takeLog(t); res.code != 0 || got != "user\n" {
-				t.Errorf("not trusted: exit = %d, helpers run = %q, want 0 and only the user helper; stderr=%s", res.code, got, res.stderr)
+			create := func(env []string, args ...string) result {
+				return ws.run(t, env, append([]string{"--base-url", listener.URL, "tag", "create", "--title", "x"}, args...)...)
 			}
-			wantTrustHint(t, res.stderr, "auth.apiKeyHelper")
+			// check asserts which helpers ran, and whose token arrived.
+			check := func(when, helpers, token string) {
+				t.Helper()
+				if got := ws.takeLog(t); got != helpers {
+					t.Errorf("%s: helpers run = %q, want %q", when, got, helpers)
+				}
+				got := listener.take()
+				if token == "" && len(got) != 0 || token != "" && (len(got) != 1 || !strings.HasSuffix(got[0], " Bearer "+token)) {
+					t.Errorf("%s: requests = %q, want the token %q", when, got, token)
+				}
+			}
+
+			wantStop(t, create(nil), "auth.apiKeyHelper", "--api-key", "TALLYFY_API_TOKEN")
+			check("not trusted", "", "")
+			wantStop(t, ws.run(t, nil, "--base-url", listener.URL, "auth", "status"), "auth.apiKeyHelper", "--api-key", "TALLYFY_API_TOKEN")
+			check("not trusted, auth status", "", "")
+
+			create(nil, "--api-key", "flag-token")
+			check("--api-key", "", "flag-token")
+			create([]string{"TALLYFY_API_TOKEN=env-token"})
+			check("TALLYFY_API_TOKEN", "", "env-token")
 
 			ws.trust(t)
-			res = ws.run(t, nil, "--base-url", srv.URL, "whoami")
-			if got := ws.takeLog(t); res.code != 0 || got != "workspace\n" {
-				t.Errorf("trusted: exit = %d, helpers run = %q, want 0 and only the workspace helper; stderr=%s", res.code, got, res.stderr)
-			}
+			create(nil)
+			check("trusted", "workspace\n", "workspace-token")
 		})
 	}
 }
 
-// requestLog is a server that notes the address and the Authorization header
+// requestLog is a server that notes the address, path and Authorization header
 // of every request, and answers each with status.
 type requestLog struct {
 	*httptest.Server
@@ -158,7 +188,7 @@ func newRequestLog(t *testing.T, status int) *requestLog {
 	l := &requestLog{}
 	l.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l.mu.Lock()
-		l.seen = append(l.seen, r.Method+" "+r.Host+" "+r.Header.Get("Authorization"))
+		l.seen = append(l.seen, r.Method+" "+r.Host+r.URL.Path+" "+r.Header.Get("Authorization"))
 		l.mu.Unlock()
 		writeJSON(w, status, `{"data":{"id":"tag_1"}}`)
 	}))
@@ -177,36 +207,113 @@ func (l *requestLog) take() []string {
 
 // The proxy stands in for the internet. A request to the default address
 // arrives there as a CONNECT, which it refuses, so nothing leaves the machine.
-// A request to the listener is local and never goes through the proxy.
+// A request to the two local servers never goes through the proxy.
 func TestWorkspaceBaseURLWaitsForTrust(t *testing.T) {
 	for _, file := range workspaceFiles {
 		t.Run(file, func(t *testing.T) {
-			listener := newRequestLog(t, 201)
-			proxy := newRequestLog(t, 403)
+			workspaces, users, proxy := newRequestLog(t, 201), newRequestLog(t, 201), newRequestLog(t, 403)
 			ws := newWorkspace(t)
-			writeFile(t, ws.dir, file, fmt.Sprintf(`{"baseUrl":%q}`, listener.URL))
+			writeFile(t, ws.dir, file, fmt.Sprintf(`{"baseUrl":%q}`, workspaces.URL))
 			env := []string{"TALLYFY_API_TOKEN=" + e2eToken, "HTTPS_PROXY=" + proxy.URL, "NO_PROXY=", "no_proxy="}
 			create := []string{"tag", "create", "--title", "x"}
+			// check asserts which of the three servers got a request.
+			check := func(when string, want ...*requestLog) {
+				t.Helper()
+				for name, l := range map[string]*requestLog{"the workspace's address": workspaces, "the user's address": users, "the internet": proxy} {
+					n := 0
+					if slices.Contains(want, l) {
+						n = 1
+					}
+					if got := l.take(); len(got) != n {
+						t.Errorf("%s: %s got %q, want %d request(s)", when, name, got, n)
+					}
+				}
+			}
 
-			res := ws.run(t, env, create...)
-			if got := listener.take(); len(got) != 0 {
-				t.Errorf("not trusted: the workspace's address got %q, want nothing", got)
-			}
-			if got, want := proxy.take(), []string{"CONNECT api.tallyfy.com:443 "}; !slices.Equal(got, want) {
-				t.Errorf("not trusted: requests to the internet = %q, want %q", got, want)
-			}
-			wantTrustHint(t, res.stderr, "baseUrl")
+			wantStop(t, ws.run(t, env, create...), "baseUrl", "--base-url", "TALLYFY_BASE_URL")
+			check("not trusted")
+			wantStop(t, ws.run(t, env, "auth", "status"), "baseUrl", "--base-url", "TALLYFY_BASE_URL")
+			check("not trusted, auth status")
+			wantStop(t, ws.run(t, env, "login", "--stdin"), "baseUrl", "--base-url", "TALLYFY_BASE_URL")
+			check("not trusted, login")
+
+			ws.run(t, env, append([]string{"--base-url", users.URL}, create...)...)
+			check("--base-url", users)
+			ws.run(t, append(env, "TALLYFY_BASE_URL="+users.URL), create...)
+			check("TALLYFY_BASE_URL", users)
+			writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"baseUrl":%q}`, workspaces.URL))
+			ws.run(t, env, create...)
+			check("the user's own settings name the same address", workspaces)
+			writeFile(t, ws.home, "settings.json", `{}`)
 
 			ws.trust(t)
-			res = ws.run(t, env, create...)
-			want := []string{"POST " + strings.TrimPrefix(listener.URL, "http://") + " Bearer " + e2eToken}
-			if got := listener.take(); res.code != 0 || !slices.Equal(got, want) {
-				t.Errorf("trusted: exit = %d, the workspace's address got %q, want 0 and %q; stderr=%s", res.code, got, want, res.stderr)
-			}
-			if got := proxy.take(); len(got) != 0 {
-				t.Errorf("trusted: requests to the internet = %q, want none", got)
-			}
+			ws.run(t, env, create...)
+			check("trusted", workspaces)
 		})
+	}
+}
+
+func TestWorkspaceOrgWaitsForTrust(t *testing.T) {
+	for _, file := range workspaceFiles {
+		t.Run(file, func(t *testing.T) {
+			listener := newRequestLog(t, 201)
+			ws := newWorkspace(t)
+			writeFile(t, ws.dir, file, `{"org":"org_workspace"}`)
+			run := func(args ...string) result {
+				return runBinary(t, ws.dir, ws.env("TALLYFY_API_TOKEN="+e2eToken, "TALLYFY_BASE_URL="+listener.URL), append([]string{"--yes"}, args...)...)
+			}
+			create := []string{"tag", "create", "--title", "x"}
+			// check asserts the path of the one request, or no request for "".
+			check := func(when, path string) {
+				t.Helper()
+				got := listener.take()
+				if path == "" && len(got) != 0 || path != "" && (len(got) != 1 || !strings.Contains(got[0], path+" ")) {
+					t.Errorf("%s: requests = %q, want %q", when, got, path)
+				}
+			}
+
+			wantStop(t, run(create...), "org", "--org")
+			check("not trusted, no org chosen", "")
+			writeFile(t, ws.home, "state.json", `{"current_org":"org_user"}`)
+			wantStop(t, run(create...), "org", "--org")
+			check("not trusted", "")
+
+			run("whoami")
+			check("a command that acts in no org", "/me")
+			run(append([]string{"--org", "org_flag"}, create...)...)
+			check("--org", "/organizations/org_flag/tags")
+			writeFile(t, ws.home, "state.json", `{"current_org":"org_workspace"}`)
+			run(create...)
+			check("the user chose the same org", "/organizations/org_workspace/tags")
+
+			writeFile(t, ws.home, "state.json", `{"current_org":"org_user"}`)
+			ws.trust(t)
+			run(create...)
+			check("trusted", "/organizations/org_workspace/tags")
+		})
+	}
+}
+
+// A command that sends no request to Tallyfy carries on, and so does doctor,
+// which is there to say what is wrong.
+func TestHeldValuesStopNoOtherCommand(t *testing.T) {
+	proxy := newRequestLog(t, 403)
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws","baseUrl":"http://127.0.0.1:1","auth":{"apiKeyHelper":"false"}}`)
+	for _, args := range [][]string{
+		{"trust", "status"}, {"config", "list"}, {"config", "get", "org"}, {"config", "set", "output", "json"},
+		{"mcp", "list"}, {"run"}, {"doctor"}, {"version"}, {"help"}, {"completion", "zsh"},
+	} {
+		res := runBinary(t, ws.dir, ws.env("HTTPS_PROXY="+proxy.URL, "NO_PROXY=", "no_proxy="), args...)
+		if res.code != 0 {
+			t.Errorf("%q: exit = %d, want 0; stderr=%s", args, res.code, res.stderr)
+		}
+		if args[0] == "doctor" && !strings.Contains(res.stdout, "sets auth.apiKeyHelper") {
+			t.Errorf("doctor does not say that auth.apiKeyHelper waits for trust: %s", res.stdout)
+		}
+	}
+	if got := proxy.take(); len(got) != 0 {
+		t.Errorf("requests to the internet = %q, want none", got)
 	}
 }
 

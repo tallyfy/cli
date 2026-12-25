@@ -32,7 +32,9 @@ func NewResolver() Resolver {
 //  1. --api-key flag
 //  2. TALLYFY_API_TOKEN environment variable
 //  3. auth.apiKeyHelper script (the config loader guarantees that
-//     cfg.APIKeyHelper never comes from an untrusted workspace)
+//     cfg.APIKeyHelper never comes from an untrusted workspace). When an
+//     untrusted workspace names a helper of its own, Resolve stops here with a
+//     *config.NotTrustedError and does not go on as someone else
 //  4. token stored by `tallyfy login` (keychain / encrypted-file store)
 //  5. none -> ErrNoCredential (CLI maps it to exit 3)
 //
@@ -53,6 +55,11 @@ func (r *resolver) Resolve(cfg *config.Resolved, apiKeyFlag string) (*Credential
 	}
 
 	// 3. auth.apiKeyHelper script.
+	if cfg != nil {
+		if err := cfg.StopIfHeld("auth.apiKeyHelper", "pass --api-key or set "+EnvToken); err != nil {
+			return nil, err
+		}
+	}
 	if cfg != nil && cfg.APIKeyHelper != "" {
 		tok, err := r.runHelper(cfg.APIKeyHelper, cfg.Env)
 		if err != nil {

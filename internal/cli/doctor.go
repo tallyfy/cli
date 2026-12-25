@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -66,7 +67,12 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	cred, resolveErr := auth.NewResolver().Resolve(ctx.Cfg, apiKey)
 	store := auth.NewStore()
 	if resolveErr != nil || cred == nil {
-		checks = append(checks, doctorCheck{"credential", "fail", "none found (run `tallyfy login` or set TALLYFY_API_TOKEN)"})
+		detail := "none found (run `tallyfy login` or set TALLYFY_API_TOKEN)"
+		var notTrusted *config.NotTrustedError
+		if errors.As(resolveErr, &notTrusted) {
+			detail = resolveErr.Error()
+		}
+		checks = append(checks, doctorCheck{"credential", "fail", detail})
 		checks = append(checks, doctorCheck{"API identity", "fail", "skipped (no credential)"})
 	} else {
 		checks = append(checks, doctorCheck{"credential", "ok", "resolved from " + string(cred.Source)})

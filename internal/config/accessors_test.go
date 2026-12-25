@@ -160,6 +160,7 @@ func TestSetKeyListValues(t *testing.T) {
 
 func TestSetKeyProjectAndLocalScopes(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	if err := SetKey("project", e.project, "org", "org_project"); err != nil {
 		t.Fatalf("SetKey project: %v", err)
 	}
