@@ -26,6 +26,10 @@ type APIError struct {
 	RequestID  string // X-Request-Id header when present
 	Method     string
 	Path       string
+
+	// refused holds the fields the API refused, from the whole body:
+	// {"errors": {"<field>": [...]}}.
+	refused map[string]json.RawMessage
 }
 
 func (e *APIError) Error() string {
@@ -52,13 +56,8 @@ func (e *APIError) Category() ErrorCategory {
 }
 
 // RefusedField reports whether the API refused the request because of field.
-// It lists such reasons as {"errors": {"<field>": [...]}}.
 func (e *APIError) RefusedField(field string) bool {
-	var body struct {
-		Errors map[string]json.RawMessage `json:"errors"`
-	}
-	_ = json.Unmarshal(e.Body, &body)
-	_, refused := body.Errors[field]
+	_, refused := e.refused[field]
 	return refused
 }
 

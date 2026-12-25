@@ -85,7 +85,7 @@ tallyfy task list --process run_456
   tallyfy task wait --process "$RUN_ID" --task "VP sign-off" --timeout 2h || exit 1
   ```
   If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed.
-  To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`.
+  To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh
   for org in $(tallyfy org list --json | jq -r '.[].id'); do
@@ -140,7 +140,7 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
 }
 ```
 
-The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. When you are stuck:
+The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`, and a rule for `Task(complete)` covers neither. Hook matchers use the same verbs, and a `PreComplete` or `PostComplete` hook reads the answer as `args.is_approved` in its JSON input. When you are stuck:
 
 ```sh
 tallyfy doctor                       # validate config, auth, connectivity, rules

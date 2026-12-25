@@ -37,7 +37,7 @@
         "allow": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Resource(verb)[@org] rules to allow, e.g. \"Blueprint(list)\", \"Task(complete)@org_abc\"."
+          "description": "Resource(verb)[@org] rules to allow, e.g. \"Blueprint(list)\", \"Task(complete)@org_abc\". Answering an approval task is Task(approve) or Task(reject), and Task(complete) covers neither."
         },
         "ask": {
           "type": "array",
@@ -76,7 +76,7 @@
           "properties": {
             "matcher": {
               "type": "string",
-              "description": "Resource(verb) matcher; empty or \"*\" matches all."
+              "description": "Resource(verb) matcher, with the verbs of the permission rules; empty or \"*\" matches all."
             },
             "type": {
               "type": "string",

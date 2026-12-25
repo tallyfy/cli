@@ -43,7 +43,9 @@ var Events = []string{
 	PreDelete, PostDelete, PreImport, PostImport, SessionStart, ConfigChange, ErrorEvent,
 }
 
-// Payload is the JSON written to hook stdin / POSTed to HTTP hooks.
+// Payload is the JSON written to hook stdin / POSTed to HTTP hooks. Args is
+// there only when the user answers an approval task: PreComplete and
+// PostComplete then get is_approved, true or false.
 type Payload struct {
 	Event     string         `json:"event"`
 	Resource  string         `json:"resource,omitempty"` // lowercase resource, e.g. "blueprint"

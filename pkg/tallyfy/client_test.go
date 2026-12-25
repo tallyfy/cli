@@ -221,6 +221,26 @@ func TestErrorBodyCappedAt8KiB(t *testing.T) {
 	}
 }
 
+// A long list of refused fields is cut in Body, and RefusedField still knows
+// every one of them.
+func TestRefusedFieldReadsTheWholeBody(t *testing.T) {
+	c := newTestClient(t, -1, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"message":"refused","errors":{"a":["`+strings.Repeat("x", errBodyCap)+`"],"is_approved":["required"]}}`)
+	})
+	_, err := c.Do(context.Background(), http.MethodPost, "p", nil, json.RawMessage(`{}`), nil)
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		t.Fatalf("got %T", err)
+	}
+	if !ae.RefusedField("is_approved") {
+		t.Error("RefusedField(is_approved) = false for a field after the cut")
+	}
+	if ae.RefusedField("title") {
+		t.Error("RefusedField(title) = true for a field the API did not name")
+	}
+}
+
 func TestRetry429HonorsRetryAfterSeconds(t *testing.T) {
 	growBackoff(t) // backoff would stall ≥3s; Retry-After: 0 must win
 	var hits atomic.Int32
