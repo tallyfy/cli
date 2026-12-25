@@ -123,6 +123,8 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 
 Settings live in layered JSON files with strict precedence (managed policy > flags > local > project > user > built-in defaults). Scalar keys override by precedence; permission rules, hooks, and MCP server lists merge across scopes.
 
+A project's `.tallyfy/` folder can come from someone else. Until you run `tallyfy trust` in that project, only the few settings that make the CLI stricter apply, such as deny rules. Every other setting is skipped with a warning, and a skipped hook does not stop the command. When the project names a `baseUrl`, an `org` or an `auth.apiKeyHelper` other than yours, a command that needs it stops with exit code 2 and says how to go on. [SECURITY.md](SECURITY.md) has the whole list, and what to do in CI.
+
 ```jsonc
 // ~/.tallyfy/settings.json
 {
@@ -136,8 +138,6 @@ Settings live in layered JSON files with strict precedence (managed policy > fla
   }
 }
 ```
-
-A project's `.tallyfy/` folder can come from someone else. Until you run `tallyfy trust` in that project, only the few settings that make the CLI stricter apply, such as deny rules. Every other setting is skipped with a warning, and a skipped hook does not stop the command. When the project names a `baseUrl`, an `org` or an `auth.apiKeyHelper` other than yours, a command that needs it stops with exit code 2 and says how to go on. [SECURITY.md](SECURITY.md) has the whole list, and what to do in CI.
 
 The permission engine gates every command with `Resource(verb)` rules. Deny always wins, and an organization can ship non-overridable managed policy. When you are stuck:
 
