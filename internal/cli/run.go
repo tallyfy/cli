@@ -26,7 +26,8 @@ Each saved command names a tallyfy subcommand line with {{param}} placeholders;
 
 A command saved in the project runs only after ` + "`tallyfy trust`" + `. When the
 project and your own ~/.tallyfy/commands both have a command of that name, the
-project's one runs in a trusted project, and your own runs in any other.`,
+project's one runs in a trusted project, and your own runs in any other. The
+list then shows both, so that you can read the project's one before you trust it.`,
 			Args: cobra.ArbitraryArgs,
 			// DisableFlagParsing keeps --param and target flags out of this
 			// command's own flag set; we parse --param manually and hand the rest
@@ -57,8 +58,8 @@ project's one runs in a trusted project, and your own runs in any other.`,
 				if !ok {
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
 				}
-				if !trusted && sc.Hides != "" {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", printable(sc.Hides), name, ctx.Cfg.NextStep())
+				if !trusted && sc.Hides != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", printable(sc.Hides.Path), name, ctx.Cfg.NextStep())
 				}
 				if !trusted && sc.Source == "project" {
 					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
@@ -122,12 +123,18 @@ func parseRunArgs(args []string) (name string, params map[string]string, passthr
 }
 
 func renderSavedList(ctx *Context, cmds []saved.Command) error {
-	cols := []string{"NAME", "DESCRIPTION", "PARAMS", "SOURCE"}
+	cols := []string{"NAME", "DESCRIPTION", "PARAMS", "SOURCE", "COMMAND"}
 	rows := make([][]string, 0, len(cmds))
 	items := make([]any, 0, len(cmds))
-	for _, c := range cmds {
-		rows = append(rows, printableRow(c.Name, truncate(c.Description, 50), strings.Join(c.Params, ","), c.Source))
+	add := func(c saved.Command) {
+		rows = append(rows, ctx.fileRow(c.Name, truncate(c.Description, 50), strings.Join(c.Params, ","), c.Source, c.Command))
 		items = append(items, c)
+	}
+	for _, c := range cmds {
+		add(c)
+		if c.Hides != nil && c.Hides.Source == "project" {
+			add(*c.Hides) // it runs once the project is trusted
+		}
 	}
 	if len(cmds) == 0 {
 		ctx.Infof("no saved commands found (add YAML files under .tallyfy/commands/)\n")

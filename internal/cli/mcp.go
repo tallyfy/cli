@@ -55,11 +55,9 @@ server that is off.`,
 			items := make([]any, 0, len(f.MCPServers))
 			for _, name := range slices.Sorted(maps.Keys(f.MCPServers)) {
 				s, status := f.MCPServers[name], mcpStatus(ctx.Cfg, name)
-				target := s.URL
-				if target == "" {
-					target = s.Cmd
-				}
-				rows = append(rows, printableRow(name, s.Type, target, status))
+				// The whole entry, whatever its type says.
+				target := strings.TrimSpace(strings.Join(append([]string{s.URL, s.Cmd}, s.Args...), " "))
+				rows = append(rows, ctx.fileRow(name, s.Type, target, status))
 				items = append(items, map[string]any{"name": name, "server": s, "status": status})
 			}
 			ctx.Infof("config file: %s\n", mcpconfig.Path(ctx.Cfg.ProjectDir))

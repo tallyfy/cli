@@ -97,7 +97,7 @@ func loadDir(dir, source string, byName map[string]Command) {
 		c.Source = source
 		c.Path = path
 		if prev, ok := byName[c.Name]; ok {
-			c.Hides = prev.Path
+			c.Hides = &prev
 			if prev.Source == source {
 				c.Hides = prev.Hides
 				LastWarnings = append(LastWarnings, fmt.Sprintf("duplicate saved command %q: %s overrides %s", c.Name, path, prev.Path))

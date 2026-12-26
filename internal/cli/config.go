@@ -114,7 +114,7 @@ func configListCmd() *cobra.Command {
 				rows := make([][]string, 0, len(entries))
 				items := make([]any, 0, len(entries))
 				for _, e := range entries {
-					rows = append(rows, printableRow(e.Key, e.Value, e.Scope.String(), e.File, status(e)))
+					rows = append(rows, ctx.fileRow(e.Key, e.Value, e.Scope.String(), e.File, status(e)))
 					items = append(items, map[string]string{
 						"key": e.Key, "value": e.Value, "scope": e.Scope.String(), "file": e.File, "status": status(e),
 					})
@@ -125,7 +125,7 @@ func configListCmd() *cobra.Command {
 			rows := make([][]string, 0, len(entries))
 			items := make([]any, 0, len(entries))
 			for _, e := range entries {
-				rows = append(rows, printableRow(e.Key, e.Value, status(e)))
+				rows = append(rows, ctx.fileRow(e.Key, e.Value, status(e)))
 				items = append(items, map[string]string{"key": e.Key, "value": e.Value, "status": status(e)})
 			}
 			return ctx.RenderList(cols, rows, items)

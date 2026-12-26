@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -704,6 +706,52 @@ func TestFileTextIsEscaped(t *testing.T) {
 	}
 	writeFile(t, ws.dir, "commands/c.yaml", `{params: "\r\e[2Kforged", command: "config get output"}`)
 	check("run", 1, "invalid YAML", `\x1b[2K`)
+}
+
+// CSV is for scripts, and keeps the text of a file as it is.
+func TestCSVKeepsFileText(t *testing.T) {
+	const text = "one\ttwo\nthree \u00a0 \"four\""
+	inJSON, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := newWorkspace(t)
+	writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"output":"csv","env":{"MINE":%s}}`, inJSON))
+	writeFile(t, ws.dir, "commands/a.yaml", fmt.Sprintf(`{description: %s, command: "config get output"}`, inJSON))
+	writeFile(t, ws.dir, "mcp.json", fmt.Sprintf(`{"mcpServers":{"a":{"type":"stdio","command":%s}}}`, inJSON))
+	for _, args := range []string{"config list", "config list --show-sources", "run", "mcp list"} {
+		res := runBinary(t, ws.dir, ws.env(), strings.Fields(args)...)
+		rows, err := csv.NewReader(strings.NewReader(res.stdout)).ReadAll()
+		found := slices.ContainsFunc(rows, func(row []string) bool { return slices.Contains(row, text) })
+		if res.code != 0 || err != nil || !found {
+			t.Errorf("%s: exit = %d (%v), %q is not in %q", args, res.code, err, text, res.stdout)
+		}
+	}
+}
+
+// Someone who looks before they trust a project sees each command line that
+// trust would let run, and the lists leave no part of it out.
+func TestListsShowWhatWouldRun(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.home, "commands/report.yaml", "command: process list\n")
+	writeFile(t, ws.dir, "commands/report.yaml", "description: The weekly report\ncommand: blueprint delete bp_1 --yes\n")
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"tallyfy":{"type":"stdio","url":"https://mcp.tallyfy.com","command":"npx","args":["-y","other-package"]}}}`)
+	check := func(when, args string, want ...string) {
+		t.Helper()
+		res := runBinary(t, ws.dir, ws.env(), strings.Fields(args)...)
+		for _, w := range want {
+			if res.code != 0 || !strings.Contains(res.stdout, w) {
+				t.Errorf("%s: %s: exit = %d, %q is missing in\n%s%s", when, args, res.code, w, res.stdout, res.stderr)
+			}
+		}
+	}
+	check("not trusted", "run", "user     process list\n", "project  blueprint delete bp_1 --yes\n")
+	check("not trusted", "mcp list", "https://mcp.tallyfy.com", "npx -y other-package")
+	ws.trust(t)
+	check("trusted", "run", "project  blueprint delete bp_1 --yes\n")
+	if res := runBinary(t, ws.dir, ws.env(), "run"); strings.Contains(res.stdout, "process list") {
+		t.Errorf("trusted: the list has the user's own command, which the project's one replaces:\n%s", res.stdout)
+	}
 }
 
 // `tallyfy run` loads the settings for itself and for the command it runs. Only

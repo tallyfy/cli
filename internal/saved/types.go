@@ -19,7 +19,7 @@ type Command struct {
 	Source string `yaml:"-"`
 	// Path is the file it was loaded from.
 	Path string `yaml:"-"`
-	// Hides is the file of the command with the same name from the other
-	// source, "" when there is none. This command was loaded instead of it.
-	Hides string `json:"-" yaml:"-"`
+	// Hides is the command with the same name from the other source, nil when
+	// there is none. This command was loaded instead of it.
+	Hides *Command `json:"-" yaml:"-"`
 }

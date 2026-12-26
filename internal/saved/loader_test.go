@@ -106,8 +106,8 @@ func TestLoadAllNotTrustedKeepsTheUsersCommand(t *testing.T) {
 	if len(cmds) != 2 || cmds[0].Command != "user variant" || cmds[1].Command != "project only" {
 		t.Fatalf("commands = %+v, want the user's deploy and the project's extra", cmds)
 	}
-	if cmds[0].Hides != hidden || cmds[1].Hides != "" {
-		t.Errorf("hidden commands = %q and %q, want %q and none", cmds[0].Hides, cmds[1].Hides, hidden)
+	if h := cmds[0].Hides; h == nil || h.Path != hidden || h.Source != "project" || cmds[1].Hides != nil {
+		t.Errorf("hidden commands = %+v and %+v, want %q and none", h, cmds[1].Hides, hidden)
 	}
 }
 

@@ -64,7 +64,7 @@ Two more files of the project wait:
 - `.tallyfy/commands/`: `tallyfy run <name>` refuses a command that only the project has. When your own `~/.tallyfy/commands/` has a command of that name, yours runs, and a warning says that the project's one was skipped.
 - `.tallyfy/mcp.json`: `tallyfy mcp snippet` refuses to print a line for you to paste. The root folder of a drive does not count as a project and cannot be trusted. Move a project from there to a folder of its own.
 
-To see what a project's files hold, run `tallyfy config list --show-sources`, `tallyfy run` and `tallyfy mcp list`. Text with a control character is printed in quotes, with the character escaped.
+To see what a project would add, run `tallyfy config list --show-sources`, `tallyfy run` and `tallyfy mcp list`. They show the values, the command line of each saved command, and the address and command line of each MCP server. When a saved command has the same name as one of your own, the list shows both. In these tables, text with a control character is in quotes, with the character escaped. The tables show what the CLI would use. Read the `.tallyfy/` folder itself too before you trust it.
 
 Your user settings (`~/.tallyfy/settings.json`), managed settings, flags and environment variables need no trust. Keys that only managed settings can set, such as `permissions.allowManagedRulesOnly`, never apply from a project, trusted or not.
 

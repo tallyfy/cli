@@ -93,10 +93,13 @@ func printable(s string) string {
 	return s
 }
 
-// printableRow is printable for every cell of a table row.
-func printableRow(cells ...string) []string {
-	for i, cell := range cells {
-		cells[i] = printable(cell)
+// fileRow returns the cells of a row that holds text from a file. A table is for
+// the screen, so there each cell is printable. CSV keeps the text as it is.
+func (c *Context) fileRow(cells ...string) []string {
+	if c.OutputMode == output.ModeTable {
+		for i, cell := range cells {
+			cells[i] = printable(cell)
+		}
 	}
 	return cells
 }
