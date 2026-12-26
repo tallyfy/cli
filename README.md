@@ -26,10 +26,11 @@ brew install tallyfy/tap/tallyfy
 Grab a binary from [Releases](https://github.com/tallyfy/cli/releases), verify the checksum, and put it on your `PATH`:
 
 ```sh
-curl -fsSLO https://github.com/tallyfy/cli/releases/latest/download/tallyfy_0.1.0_darwin_arm64.tar.gz
-curl -fsSLO https://github.com/tallyfy/cli/releases/latest/download/checksums.txt
+VERSION=0.1.6
+curl -fsSLO "https://github.com/tallyfy/cli/releases/download/v${VERSION}/tallyfy_${VERSION}_darwin_arm64.tar.gz"
+curl -fsSLO "https://github.com/tallyfy/cli/releases/download/v${VERSION}/checksums.txt"
 shasum -a 256 --check --ignore-missing checksums.txt
-tar -xzf tallyfy_0.1.0_darwin_arm64.tar.gz tallyfy
+tar -xzf "tallyfy_${VERSION}_darwin_arm64.tar.gz" tallyfy
 sudo mv tallyfy /usr/local/bin/
 ```
 

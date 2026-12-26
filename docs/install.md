@@ -16,7 +16,7 @@ Upgrade with `brew upgrade tallyfy/tap/tallyfy`. Homebrew is the recommended cha
 Binaries for every platform are attached to each [GitHub release](https://github.com/tallyfy/cli/releases) as `tallyfy_<version>_<os>_<arch>.tar.gz` (or `.zip` for Windows), alongside a `checksums.txt`.
 
 ```sh
-VERSION=0.1.0
+VERSION=0.1.6
 OS=darwin      # darwin | linux | windows
 ARCH=arm64     # amd64 | arm64
 curl -fsSLO "https://github.com/tallyfy/cli/releases/download/v${VERSION}/tallyfy_${VERSION}_${OS}_${ARCH}.tar.gz"
@@ -47,7 +47,7 @@ tallyfy completion powershell | Out-String | Invoke-Expression        # PowerShe
 
 ## A note on unsigned binaries
 
-The v0.1.0 binaries are not yet code-signed or notarized. That has no effect on Homebrew, `curl`, `wget`, or `go install` downloads. It only matters when a **browser** downloads the archive, because browsers tag downloads with a quarantine or mark-of-the-web attribute that the operating system then blocks.
+Release binaries are not yet code-signed or notarized. That has no effect on Homebrew, `curl`, `wget`, or `go install` downloads. It only matters when a **browser** downloads the archive, because browsers tag downloads with a quarantine or mark-of-the-web attribute that the operating system then blocks.
 
 ### macOS ("tallyfy cannot be opened because the developer cannot be verified")
 
