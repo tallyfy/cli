@@ -89,6 +89,14 @@ func TestManagedSettings(t *testing.T) {
 		if res.code != 1 || !strings.Contains(res.stderr, "not updated: tallyfy v1.3.0 is newer than") || downloads.Load() != 0 {
 			t.Errorf("exit = %d, downloads = %d, want 1 and none; stderr=%s", res.code, downloads.Load(), res.stderr)
 		}
+		for limit, available := range map[string]bool{"1.2.9": false, "1.3.0": true} {
+			res := run(t, `{"requiredMaximumVersion":"`+limit+`"}`, "update", "--check", "-o", "json")
+			told := strings.Contains(res.stderr, "run `tallyfy update`")
+			why := strings.Contains(res.stderr, "tallyfy v1.3.0 is newer than")
+			if res.code != 0 || !strings.Contains(res.stdout, fmt.Sprintf(`"update_available": %t`, available)) || told != available || why == available {
+				t.Errorf("--check with the limit %s: exit = %d, want 0 and update_available %t in %s; stderr=%s", limit, res.code, available, res.stdout, res.stderr)
+			}
+		}
 		run(t, `{"requiredMaximumVersion":"1.3.0"}`, "update")
 		if downloads.Load() == 0 {
 			t.Error("a release inside the limits was not downloaded")

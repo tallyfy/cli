@@ -46,11 +46,11 @@ var ciEnvVars = []string{"CI", "GITHUB_ACTIONS", "TF_BUILD", "JENKINS_URL"}
 //   - stderr is a TTY
 //   - this is a release build (version != "dev")
 //
-// When the state file's latest_seen is newer than the running version, one
-// line is printed. Independently, when the last background check is older
-// than 24h, a goroutine with a 1500ms budget re-checks GitHub and rewrites
-// the state file; the process may exit first, which is fine - the next run
-// benefits.
+// When the state file's latest_seen is newer than the running version, and
+// inside the version limits of the managed settings, one line is printed.
+// Independently, when the last background check is older than 24h, a goroutine
+// with a 1500ms budget re-checks GitHub and rewrites the state file; the
+// process may exit first, which is fine - the next run benefits.
 func MaybeNotice(cfg *config.Resolved, w io.Writer, outputMode string, quiet bool) {
 	if quiet || outputMode != "table" || cfg == nil || !cfg.UpdateAutoUpdate {
 		return
@@ -74,7 +74,8 @@ func MaybeNotice(cfg *config.Resolved, w io.Writer, outputMode string, quiet boo
 	st := readState()
 	if st.LatestSeen != "" {
 		latest := "v" + strings.TrimPrefix(st.LatestSeen, "v")
-		if semver.IsValid(latest) && semver.IsValid(current) && semver.Compare(latest, current) > 0 {
+		newer := semver.IsValid(latest) && semver.IsValid(current) && semver.Compare(latest, current) > 0
+		if newer && config.VersionGate(cfg, latest) == nil {
 			_, _ = fmt.Fprintf(w, "A new version of tallyfy is available: %s -> %s (run: tallyfy update)\n", current, latest)
 		}
 	}
