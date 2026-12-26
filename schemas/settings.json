@@ -110,7 +110,7 @@
         },
         "apiKeyHelper": {
           "type": "string",
-          "description": "Shell command line that prints a token on stdout. Ignored in --settings. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one, or your own helper is the same command line. `tallyfy doctor` does not stop. It checks your own sign-in."
+          "description": "Shell command line that prints a token on stdout. Ignored in --settings. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one, or your own helper is the same command line. `tallyfy doctor` does not stop. Where another command would, it shows the credential as `fail` and does not check your own sign-in."
         },
         "forceOrg": {
           "type": "string",

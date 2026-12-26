@@ -37,7 +37,8 @@ func init() {
 					"org":   ctx.Org,
 				}
 				if held, waits := ctx.Cfg.HeldValue("org"); waits {
-					// `tallyfy org use` has no effect here, so it is not a way on.
+					// `tallyfy org use` helps only with the org that the project names, so
+					// this does not offer it.
 					org = fmt.Sprintf("%s (this workspace sets %q, which waits for trust)", cmp.Or(org, "none"), held.Value)
 					item["org_waiting_for_trust"] = held.Value
 				} else if org == "" {

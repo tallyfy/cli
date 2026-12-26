@@ -26,9 +26,10 @@ running executable is atomically replaced. Homebrew-managed installs are
 directed to ` + "`brew upgrade`" + ` instead.
 
 Your organization's managed settings can limit the versions you may run. This
-command starts outside those limits too, and installs the newest release when it
-is inside them. When it is not, the command stops with exit code 1 and names the
-limits, and --check does not count that release as an update.`,
+command starts outside those limits too. It looks at the newest release, or at
+your own version when no release is newer. When that version is outside the
+limits, the command installs nothing, names the limits and stops with exit code 1.
+With --check it only names them, and counts no update.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				ctx, err := NewContext(cmd, false)
