@@ -189,7 +189,8 @@ your settings turn off is refused, and ` + "`tallyfy mcp list`" + ` marks it.
 // mcpSnippet returns the configuration block for one server of mcp.json, and a
 // note for the user, which is "" when there is nothing to say. It refuses a
 // server that is off, one from a folder that the user does not trust, and one
-// with a control character.
+// with a control character that the block cannot hold. JSON has escapes for a line
+// break and a tab, and the line for Claude Code has none.
 func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string, err error) {
 	f, err := mcpconfig.Load(cfg.ProjectDir)
 	if err != nil {
@@ -215,7 +216,8 @@ func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string
 	if err != nil {
 		return "", "", &UsageError{Msg: err.Error()}
 	}
-	if output.EscapeControl(snippet) != snippet { // with escapes it would paste as something else
+	// An escape would paste as something else.
+	if output.EscapeControl(snippet) != snippet || client == "claude-code" && output.Value(snippet) != snippet {
 		return "", "", &UsageError{Msg: "MCP server " + name + " has a control character in it, and a terminal would act on that. Take it out in " + path}
 	}
 	return snippet, note, nil

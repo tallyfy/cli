@@ -55,7 +55,7 @@ such a value in a script.`,
 			if !ok {
 				return &UsageError{Msg: "unknown setting " + key + " (run `tallyfy config list`)"}
 			}
-			ctx.Printf("%s\n", output.Printable(val))
+			ctx.Printf("%s\n", output.Value(val))
 			for _, h := range ctx.Cfg.Held {
 				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, output.Printable(h.File))

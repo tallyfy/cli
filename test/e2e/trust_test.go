@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -755,6 +756,7 @@ func TestNoControlCharacterReachesTheScreen(t *testing.T) {
 	check(api+"org use org_test", 0, "no effect in this folder: ", settings+` sets org to "org_ws`+visible+`"`)
 	check("mcp add x --url https://x.example", 0, `added MCP server "x" to "`, servers)
 	check("mcp list", 0, `config file: "`, servers)
+	check("doctor", 0, servers+" waits for trust: run `tallyfy trust` to allow it")
 	check("mcp snippet x", 2, servers+" comes from a workspace that is not trusted")
 	check("trust status", 0, folder+`"`, "untrusted")
 	check("trust", 0, `trusted workspace "`, folder+`"`)
@@ -770,9 +772,7 @@ func TestNoControlCharacterReachesTheScreen(t *testing.T) {
 	check("run b\x1b[2K", 2, `no saved command named b\x1b[2K`)
 	check("mcp snippet x", 2, "a control character", servers) // the line would paste as something else
 	check("mcp snippet x --client cursor", 0, "https://x.example/"+inJSON)
-	if out := run("--dry-run tag create --title x").stdout; strings.Contains(out, "\x1b") || !strings.Contains(out, `/organizations/org_ws\x1b[2K`) {
-		t.Errorf("--dry-run: want no control character and the org in %q", out)
-	}
+	check("--dry-run tag create --title x", 0, "[dry-run] POST /organizations/org_ws"+visible+"/tags ")
 	for _, args := range []string{"whoami -o csv", "doctor -o csv"} { // CSV keeps the text
 		rows, err := csv.NewReader(strings.NewReader(run(args).stdout)).ReadAll()
 		if err != nil || !slices.ContainsFunc(rows, func(row []string) bool { return slices.Contains(row, "org_ws"+evil) }) {
@@ -818,6 +818,115 @@ func TestNoControlCharacterReachesTheScreen(t *testing.T) {
 	for _, args := range []string{"trust", "trust status", "trust remove", api + "org use org_test"} {
 		check(args, 1, `tallyfy: "`, "home"+visible+"/.tallyfy/state.json: is a directory")
 	}
+}
+
+// A script reads the output of config get and org current, so text that only looks
+// unusual stays as it is. A control character does not.
+func TestValueForAScript(t *testing.T) {
+	const space, emoji = "/data/\u5c71\u7530\u3000\u592a\u90ce\u00a0\"x\"", "\U0001f468\u200d\U0001f4bb"
+	ws := newWorkspace(t)
+	run := func(args ...string) string {
+		t.Helper()
+		res := runBinary(t, ws.home, ws.env(), args...)
+		if res.code != 0 {
+			t.Errorf("%q: exit = %d; stderr=%s", args, res.code, res.stderr)
+		}
+		return strings.TrimSuffix(res.stdout, "\n")
+	}
+	want := map[string]string{"SPACE": space, "EMOJI": emoji, "LINES": "a\n\tb"}
+	env, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"env":%s}`, env))
+	for text, printed := range map[string]string{space: space, emoji: emoji, "a\n\tb": `"a\n\tb"`, "a\x7fb": `"a\x7fb"`, "a\x9bb": `"a\x9bb"`} {
+		if got := run("--org", text, "org", "current"); got != printed {
+			t.Errorf("org current prints %q, want %q", got, printed)
+		}
+	}
+	for name, printed := range map[string]string{"SPACE": space, "EMOJI": emoji, "LINES": `"a\n\tb"`} {
+		if got := run("config", "get", "env."+name); got != printed {
+			t.Errorf("config get env.%s prints %q, want %q", name, got, printed)
+		}
+	}
+	var got map[string]string
+	if out := run("config", "get", "env"); json.Unmarshal([]byte(out), &got) != nil || !maps.Equal(got, want) {
+		t.Errorf("config get env prints %s, want the JSON of %q", out, want)
+	}
+}
+
+// A line break or a tab would act in a terminal, so an entry with one has no line
+// for Claude Code. JSON has escapes for both, and none for DEL that the screen
+// keeps. A wide space is text like any other.
+func TestSnippetWithAControlCharacter(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "mcp.json", `{}`)
+	ws.trust(t)
+	for _, tc := range []struct {
+		text         string // in JSON
+		claude, json bool   // whether there is a block
+	}{
+		{`"a\nb"`, false, true},
+		{`"a\r\nb"`, false, true},
+		{`"a\tb"`, false, true},
+		{`"a\u007fb"`, false, false},
+		{"\"a\u3000b\"", true, true},
+	} {
+		for _, server := range []string{`{"type":"http","url":%s}`, `{"type":"stdio","command":%s}`, `{"type":"stdio","command":"npx","args":[%s]}`} {
+			writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":`+fmt.Sprintf(server, tc.text)+`}}`)
+			for client, prints := range map[string]bool{"claude-code": tc.claude, "cursor": tc.json, "claude-desktop": tc.json} {
+				res := runBinary(t, ws.dir, ws.env(), "mcp", "snippet", "x", "--client", client)
+				if refused := res.code == 2 && res.stdout == "" && strings.Contains(res.stderr, "a control character"); refused == prints {
+					t.Errorf("%s in %s for %s: exit = %d, stdout = %q, want a block: %t; stderr=%s", tc.text, server, client, res.code, res.stdout, prints, res.stderr)
+				}
+				if want := strings.Trim(tc.text, `"`); prints && (res.code != 0 || !strings.Contains(res.stdout, want)) {
+					t.Errorf("%s in %s for %s: exit = %d, want 0 and the text in %q; stderr=%s", tc.text, server, client, res.code, res.stdout, res.stderr)
+				}
+			}
+		}
+	}
+}
+
+// Saved commands and MCP servers wait for trust too, and doctor names the ones
+// that the project has.
+func TestDoctorNamesTheFilesThatWait(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	ws := newWorkspace(t)
+	row := func(env ...string) string {
+		t.Helper()
+		res := runBinary(t, ws.dir, ws.env(env...), "doctor", "-o", "csv", "--api-key", e2eToken, "--base-url", srv.URL)
+		for line := range strings.Lines(res.stdout) {
+			if strings.HasPrefix(line, "workspace trust,") {
+				return line
+			}
+		}
+		t.Error("doctor has no row for workspace trust")
+		return ""
+	}
+	const nothing = "workspace trust,ok,nothing waits for `tallyfy trust`\n"
+	check := func(when, got string, wants ...string) {
+		t.Helper()
+		for _, file := range []string{"commands", "mcp.json"} {
+			if named := strings.Contains(got, filepath.Join(ws.dir, ".tallyfy", file)+" waits for trust: "); named != slices.Contains(wants, file) {
+				t.Errorf("%s: %s is named: %t, want %t in %s", when, file, named, !named, got)
+			}
+		}
+		if ok := got == nothing; ok != (len(wants) == 0) || !ok && !strings.HasPrefix(got, "workspace trust,warn,") {
+			t.Errorf("%s: doctor's row = %q", when, got)
+		}
+	}
+	writeFile(t, ws.dir, "settings.json", `{"permissions":{"deny":["Tag(delete)"]}}`)
+	check("only a deny rule", row())
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":{"type":"http","url":"https://x.example"}}}`)
+	check("MCP servers", row(), "mcp.json")
+	writeFile(t, ws.dir, "commands/a.yaml", "command: config get output\n")
+	check("both", row(), "commands", "mcp.json")
+	if got := row("HOME="); strings.Contains(got, "`tallyfy trust`") || !strings.Contains(got, "$HOME is not defined") {
+		t.Errorf("no home folder: the row does not say why the files wait: %s", got)
+	}
+	ws.trust(t)
+	check("trusted", row())
 }
 
 // CSV is for scripts, and keeps the text of a file as it is.

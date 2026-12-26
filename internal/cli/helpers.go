@@ -72,10 +72,11 @@ func (c *Context) warnf(format string, a ...any) {
 	c.Infof("warning: %s\n", output.Printable(fmt.Sprintf(format, a...)))
 }
 
-// DryRunf prints an intended-but-not-executed API action to stdout, prefixed
-// so scripts can detect dry-run output.
+// DryRunf prints an intended-but-not-executed API action to stdout as one line,
+// prefixed so scripts can detect dry-run output.
 func (c *Context) DryRunf(format string, a ...any) {
-	_, _ = fmt.Fprintf(output.Screen(Stdout), "[dry-run] "+format+"\n", a...)
+	action := strings.ReplaceAll(fmt.Sprintf(format, a...), "\n", `\n`)
+	_, _ = fmt.Fprintf(output.Screen(Stdout), "[dry-run] %s\n", action)
 }
 
 // readInput reads a JSON/CSV payload from a file path, or from stdin when the

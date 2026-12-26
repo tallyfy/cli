@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -13,7 +14,17 @@ import (
 // that does not print, such as a control character. A path and a value from a
 // file go through it, so that they cannot hide or forge a line on the screen.
 func Printable(s string) string {
-	if !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) {
+	return quoteIf(s, func(r rune) bool { return !strconv.IsPrint(r) })
+}
+
+// Value is Printable for a value that a script may read. It quotes only for a
+// control character, so a wide space or a joined emoji stays as it is.
+func Value(s string) string { return quoteIf(s, unicode.IsControl) }
+
+// quoteIf returns s quoted when special holds for one of its characters, or when
+// it is not valid text.
+func quoteIf(s string, special func(rune) bool) string {
+	if !utf8.ValidString(s) || strings.ContainsFunc(s, special) {
 		return strconv.Quote(s)
 	}
 	return s

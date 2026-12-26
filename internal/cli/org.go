@@ -139,7 +139,7 @@ func orgCurrentCmd() *cobra.Command {
 			if ctx.Org == "" {
 				return &UsageError{Msg: "no active organization (run `tallyfy org use <id>` or pass --org)"}
 			}
-			ctx.Printf("%s\n", output.Printable(ctx.Org))
+			ctx.Printf("%s\n", output.Value(ctx.Org))
 			return nil
 		},
 	}
