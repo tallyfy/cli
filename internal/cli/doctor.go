@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,7 +13,8 @@ import (
 
 	"github.com/tallyfy/cli/internal/auth"
 	"github.com/tallyfy/cli/internal/config"
-	"github.com/tallyfy/cli/internal/permissions"
+	"github.com/tallyfy/cli/internal/mcpconfig"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 func init() {
@@ -95,8 +98,7 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	}
 
 	// 6. Permission rules parse.
-	invalid := countInvalidRules(ctx.Cfg)
-	if invalid > 0 {
+	if invalid := len(ignoredRules(ctx.Cfg.Allow, ctx.Cfg.Ask, ctx.Cfg.Deny)); invalid > 0 {
 		checks = append(checks, doctorCheck{"permission rules", "warn", fmt.Sprintf("%d rule(s) failed to parse and are ignored", invalid)})
 	} else {
 		checks = append(checks, doctorCheck{"permission rules", "ok", fmt.Sprintf("default mode %q, all rules valid", ctx.Cfg.PermissionDefaultMode)})
@@ -114,8 +116,8 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 
 	// 9. Workspace trust.
 	trust := doctorCheck{"workspace trust", "ok", "nothing waits for `tallyfy trust`"}
-	if held := ctx.Cfg.HeldWarnings(); len(held) > 0 {
-		trust.status, trust.detail = "warn", strings.Join(held, "; ")
+	if waiting := append(ctx.Cfg.HeldWarnings(), heldFiles(ctx.Cfg)...); len(waiting) > 0 {
+		trust.status, trust.detail = "warn", strings.Join(waiting, "; ")
 	}
 	checks = append(checks, trust)
 
@@ -131,14 +133,17 @@ func valueCheck(name, value string, held error) doctorCheck {
 	return doctorCheck{name, "ok", value}
 }
 
-func countInvalidRules(cfg *config.Resolved) int {
-	invalid := 0
-	for _, set := range [][]config.Rule{cfg.Allow, cfg.Ask, cfg.Deny} {
-		for _, r := range set {
-			if _, err := permissions.Parse(r.Raw); err != nil {
-				invalid++
-			}
+// heldFiles names the workspace's saved commands and MCP servers when they wait
+// for trust. HeldWarnings names the settings.
+func heldFiles(cfg *config.Resolved) []string {
+	if cfg.ProjectDir == "" || cfg.Trusted {
+		return nil
+	}
+	var out []string
+	for _, path := range []string{filepath.Join(cfg.ProjectDir, ".tallyfy", "commands"), mcpconfig.Path(cfg.ProjectDir)} {
+		if _, err := os.Stat(path); err == nil {
+			out = append(out, output.Printable(path)+" waits for trust: "+cfg.NextStep())
 		}
 	}
-	return invalid
+	return out
 }

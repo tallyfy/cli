@@ -141,11 +141,27 @@ func TestManagedSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("a rule that does not parse", func(t *testing.T) {
+		const typo, warning = `["Blueprint(delete)@org.prod"]`, "warning: ignored a rule of the managed settings: invalid permission rule \"Blueprint(delete)@org.prod\""
+		for settings, want := range map[string]int{
+			`{"permissions":{"deny":` + typo + `}}`:                   1,
+			`{"permissions":{"ask":` + typo + `}}`:                    1,
+			`{"permissions":{"allow":` + typo + `}}`:                  0, // it lets less through
+			`{"permissions":{"deny":["Blueprint(delete)@org_prod"]}}`: 0,
+		} {
+			res := run(t, settings, "config", "get", "output")
+			if got := strings.Count(res.stderr, warning); res.code != 0 || got != want || want == 0 && res.stderr != "" {
+				t.Errorf("%s: exit = %d with %d warnings, want 0 with %d; stderr=%s", settings, res.code, got, want, res.stderr)
+			}
+		}
+	})
+
 	t.Run("doctor", func(t *testing.T) {
 		for settings, want := range map[string]string{
 			`{"requiredMinimumVersion":"1.0.0"}`: "managed policy,ok,active (managed settings present)\n",
 			`{"deniedMcpServers":["a"]}`:         "managed policy,ok,active (managed settings present)\n",
 			`{}`:                                 "managed policy,ok,none\n",
+			`{"permissions":{"allow":["a"],"ask":["b"],"deny":["c"]}}`: "permission rules,warn,3 rule(s) failed to parse and are ignored\n",
 		} {
 			if res := run(t, settings, "doctor", "-o", "csv", "--api-key", e2eToken, "--base-url", releases.URL); !strings.Contains(res.stdout, want) {
 				t.Errorf("%s: exit = %d, want %s in\n%s%s", settings, res.code, want, res.stdout, res.stderr)

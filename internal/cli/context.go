@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,7 +105,7 @@ func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 		return nil, err
 	}
 	if warn {
-		for _, w := range cfg.Warnings {
+		for _, w := range slices.Concat(cfg.Warnings, ignoredRules(cfg.Deny, cfg.Ask)) {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", output.Printable(w))
 		}
 	}
@@ -293,12 +294,24 @@ func (c *Context) ConfirmDestructive(what string) error {
 	return &UsageError{Msg: fmt.Sprintf("refusing to %s without confirmation (pass --yes in non-interactive runs)", what)}
 }
 
+// ignoredRules returns a warning for each rule that does not parse. Such a rule
+// has no effect.
+func ignoredRules(sets ...[]config.Rule) []string {
+	var out []string
+	for _, r := range slices.Concat(sets...) {
+		if _, err := permissions.Parse(r.Raw); err != nil {
+			out = append(out, fmt.Sprintf("ignored a rule of the %s settings: %v", r.Scope, err))
+		}
+	}
+	return out
+}
+
 func toRules(in []config.Rule) []permissions.Rule {
 	out := make([]permissions.Rule, 0, len(in))
 	for _, r := range in {
 		p, err := permissions.Parse(r.Raw)
 		if err != nil {
-			continue // invalid rules are reported by doctor; skip at runtime
+			continue // ignoredRules names it
 		}
 		p.Scope = r.Scope
 		out = append(out, p)
