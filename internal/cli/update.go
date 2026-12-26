@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -24,9 +23,12 @@ func init() {
 
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
-directed to ` + "`brew upgrade`" + ` instead. A release outside the version limits of
-your organization's managed settings is not installed, and --check does not
-count it as an update.`,
+directed to ` + "`brew upgrade`" + ` instead.
+
+Your organization's managed settings can limit the versions you may run. This
+command starts outside those limits too, and installs the newest release when it
+is inside them. When it is not, the command stops with exit code 1 and names the
+limits, and --check does not count that release as an update.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				ctx, err := NewContext(cmd, false)
@@ -47,14 +49,14 @@ count it as an update.`,
 					return ctx.RenderItem([]string{"CURRENT", "LATEST", "CHANNEL", "UPDATE"},
 						[]string{res.Current, res.Latest, res.Channel, strconv.FormatBool(res.UpdateAvailable)}, res)
 				}
-				if !res.UpdateAvailable {
-					ctx.Infof("tallyfy %s is already the latest on the %s channel\n", res.Current, res.Channel)
-					return report()
-				}
-
 				checkOnly, _ := cmd.Flags().GetBool("check")
-				// A version outside the managed limits would not start.
-				if err := config.VersionGate(ctx.Cfg, res.Latest); err != nil {
+				// The version you have after this command. Outside the managed limits it
+				// would not start.
+				after := res.Current
+				if res.UpdateAvailable {
+					after = res.Latest
+				}
+				if err := config.VersionGate(ctx.Cfg, after); err != nil {
 					if !checkOnly {
 						return fmt.Errorf("not updated: %w", err)
 					}
@@ -62,12 +64,16 @@ count it as an update.`,
 					res.UpdateAvailable = false
 					return report()
 				}
+				if !res.UpdateAvailable {
+					ctx.Infof("tallyfy %s is already the latest on the %s channel\n", res.Current, res.Channel)
+					return report()
+				}
 				if checkOnly {
 					ctx.Infof("update available: %s -> %s (run `tallyfy update`)\n", res.Current, res.Latest)
 					return report()
 				}
 				ctx.Infof("updating tallyfy %s -> %s...\n", res.Current, res.Latest)
-				if err := update.Apply(cmd.Context(), res, os.Stderr); err != nil {
+				if err := update.Apply(cmd.Context(), res, Stderr); err != nil {
 					return err
 				}
 				ctx.Infof("updated to %s\n", res.Latest)

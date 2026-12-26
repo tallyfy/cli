@@ -10,8 +10,9 @@ import (
 // requiredMaximumVersion bounds against the running CLI version. It is
 // FAIL-OPEN: an unparseable bound (or current version) appends a warning to
 // r.Warnings and does not block — a policy typo must never brick a fleet.
-// When the running version falls outside a parseable bound, the returned
-// error tells the user the managed policy requires a version range.
+// When the version falls outside a parseable bound, the returned error names the
+// range and says to install a release inside it. It does not name `tallyfy update`,
+// which only installs the newest release, and that one can be outside too.
 //
 // It compares with its own small parser, and not with golang.org/x/mod/semver as
 // internal/update does. That package takes no version without a "v", and it does
@@ -27,16 +28,18 @@ func VersionGate(r *Resolved, current string) error {
 			"version gate skipped: cannot parse current version %q: %v", current, err))
 		return nil
 	}
-	rangeDesc := describeRange(minBound, maxBound)
+	outside := func(how string) error {
+		return fmt.Errorf(
+			"tallyfy %s is %s than the version range your organization's managed policy requires (%s). Install a release inside that range from https://github.com/tallyfy/cli/releases, or ask your administrator",
+			current, how, describeRange(minBound, maxBound))
+	}
 	if minBound != "" {
 		lo, err := parseVersion(minBound)
 		if err != nil {
 			r.Warnings = append(r.Warnings, fmt.Sprintf(
 				"version gate: cannot parse requiredMinimumVersion %q (%v); minimum not enforced", minBound, err))
 		} else if compareVersions(cur, lo) < 0 {
-			return fmt.Errorf(
-				"tallyfy %s is older than the version range your organization's managed policy requires (%s); update the CLI (`tallyfy update`) or contact your administrator",
-				current, rangeDesc)
+			return outside("older")
 		}
 	}
 	if maxBound != "" {
@@ -45,9 +48,7 @@ func VersionGate(r *Resolved, current string) error {
 			r.Warnings = append(r.Warnings, fmt.Sprintf(
 				"version gate: cannot parse requiredMaximumVersion %q (%v); maximum not enforced", maxBound, err))
 		} else if compareVersions(cur, hi) > 0 {
-			return fmt.Errorf(
-				"tallyfy %s is newer than the version range your organization's managed policy requires (%s); install a permitted version or contact your administrator",
-				current, rangeDesc)
+			return outside("newer")
 		}
 	}
 	return nil
@@ -56,11 +57,11 @@ func VersionGate(r *Resolved, current string) error {
 func describeRange(minBound, maxBound string) string {
 	switch {
 	case minBound != "" && maxBound != "":
-		return fmt.Sprintf("requires version >= %s and <= %s", minBound, maxBound)
+		return fmt.Sprintf(">= %s and <= %s", minBound, maxBound)
 	case minBound != "":
-		return fmt.Sprintf("requires version >= %s", minBound)
+		return ">= " + minBound
 	default:
-		return fmt.Sprintf("requires version <= %s", maxBound)
+		return "<= " + maxBound
 	}
 }
 

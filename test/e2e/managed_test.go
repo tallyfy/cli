@@ -15,12 +15,15 @@ import (
 
 // TestManagedSettings runs a second build of the CLI, version 1.2.0. That build
 // reads managed settings from a temporary folder, because a test cannot write to
-// the system folder, and asks a local server for the newest release, 1.3.0.
+// the system folder, and asks a local server for the newest release, which is
+// 1.3.0 until a test changes it.
 func TestManagedSettings(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the folder comes from %ProgramData% on Windows")
 	}
 	var downloads atomic.Int32
+	var newest atomic.Value
+	newest.Store("1.3.0")
 	var releases *httptest.Server
 	releases = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/releases/latest") {
@@ -28,8 +31,8 @@ func TestManagedSettings(t *testing.T) {
 			http.Error(w, "this server has no files", http.StatusNotFound)
 			return
 		}
-		asset := fmt.Sprintf("tallyfy_1.3.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-		_, _ = fmt.Fprintf(w, `{"tag_name":"v1.3.0","assets":[{"name":%q,"browser_download_url":"%s/a"},{"name":"checksums.txt","browser_download_url":"%s/c"}]}`, asset, releases.URL, releases.URL)
+		asset := fmt.Sprintf("tallyfy_%s_%s_%s.tar.gz", newest.Load(), runtime.GOOS, runtime.GOARCH)
+		_, _ = fmt.Fprintf(w, `{"tag_name":"v%s","assets":[{"name":%q,"browser_download_url":"%s/a"},{"name":"checksums.txt","browser_download_url":"%s/c"}]}`, newest.Load(), asset, releases.URL, releases.URL)
 	}))
 	defer releases.Close()
 
@@ -100,6 +103,41 @@ func TestManagedSettings(t *testing.T) {
 		run(t, `{"requiredMaximumVersion":"1.3.0"}`, "update")
 		if downloads.Load() == 0 {
 			t.Error("a release inside the limits was not downloaded")
+		}
+	})
+
+	// None of these is a case for `tallyfy update`: the newest release is outside
+	// the limits too, or it is older than the version that runs.
+	t.Run("a refusal names a way that works", func(t *testing.T) {
+		defer newest.Store("1.3.0")
+		for _, tc := range []struct{ limits, newest, versions, why string }{
+			{`{"requiredMinimumVersion":"1.2.9","requiredMaximumVersion":"1.2.9"}`, "1.3.0", "(>= 1.2.9 and <= 1.2.9)", "tallyfy v1.3.0 is newer than"},
+			{`{"requiredMinimumVersion":"2.0.0"}`, "1.3.0", "(>= 2.0.0)", "tallyfy v1.3.0 is older than"},
+			{`{"requiredMinimumVersion":"2.0.0"}`, "1.2.0", "(>= 2.0.0)", "tallyfy 1.2.0 is older than"},
+			{`{"requiredMaximumVersion":"1.1.9"}`, "1.3.0", "(<= 1.1.9)", "tallyfy v1.3.0 is newer than"},
+			{`{"requiredMaximumVersion":"1.1.9"}`, "1.2.0", "(<= 1.1.9)", "tallyfy 1.2.0 is newer than"},
+			{`{"requiredMaximumVersion":"1.1.9"}`, "1.1.9", "(<= 1.1.9)", "tallyfy 1.2.0 is newer than"},
+		} {
+			newest.Store(tc.newest)
+			before := downloads.Load()
+			check := func(code int, says string, args ...string) {
+				t.Helper()
+				res := run(t, tc.limits, args...)
+				for _, want := range []string{says, tc.versions, "Install a release inside that range from https://github.com/tallyfy/cli/releases, or ask your administrator"} {
+					if res.code != code || !strings.Contains(res.stderr, want) {
+						t.Errorf("%s, newest %s: %q: exit = %d, want %d and %q; stderr=%s", tc.limits, tc.newest, args, res.code, code, want, res.stderr)
+					}
+				}
+				if strings.Contains(res.stderr, "tallyfy update") || strings.Contains(res.stderr, "already the latest") || strings.Contains(res.stdout, "true") {
+					t.Errorf("%s, newest %s: %q says that `tallyfy update` helps, or that all is well: %s%s", tc.limits, tc.newest, args, res.stdout, res.stderr)
+				}
+			}
+			check(1, "tallyfy: tallyfy 1.2.0 is ", "config", "get", "output")
+			check(1, "not updated: "+tc.why, "update")
+			check(0, "no update: "+tc.why, "update", "--check")
+			if downloads.Load() != before {
+				t.Errorf("%s, newest %s: a release was downloaded", tc.limits, tc.newest)
+			}
 		}
 	})
 
