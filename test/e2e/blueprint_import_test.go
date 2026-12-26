@@ -1339,6 +1339,40 @@ func TestBlueprintImportOtherOrgDefaultTag(t *testing.T) {
 	}
 }
 
+// Each warning of an import is one line, whatever the file has in its values.
+func TestBlueprintImportWarningsStayOnOneLine(t *testing.T) {
+	const evil, visible = "\x1b[2K\nforged", `\x1b[2K\nforged` // in the file, and as the CLI shows it
+	path := assigneesFixtureWith(t, "org_source"+evil, func(obj map[string]any, steps []map[string]any) {
+		clearAssignees(steps)
+		obj["default_tag"] = "tag" + evil
+		steps[0]["groups"] = []any{"group" + evil}
+		steps[1]["guests"] = []any{"guest" + evil + "@corp.example"}
+		steps[2]["deadline"] = map[string]any{"value": 1, "unit": "days", "option": "from", "step": "anchor" + evil}
+		steps[3]["stage_id"] = "stage" + evil
+	})
+	api, srv := newImportAPI(t)
+	configure(api, func(a *importAPI) {
+		a.samlEnabled = true
+		a.domains = []string{"corp.example"}
+	})
+	importFile := func(want []string, flags ...string) {
+		t.Helper()
+		res := run(t, srv.URL, "", append(flags, "blueprint", "import", path, "-o", "json")...)
+		out := res.stderr + res.stdout
+		if res.code != 0 || strings.Contains(out, "\x1b") || strings.Contains(out, "\nforged") {
+			t.Errorf("exit = %d, want 0 and no control character in %q", res.code, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s is missing in:\n%s", w, out)
+			}
+		}
+	}
+	importFile([]string{"exported from org org_source" + visible}, "--dry-run")
+	importFile([]string{"exported from org org_source" + visible, "default tag tag" + visible, "group group" + visible,
+		"guest guest" + visible, "counts from step anchor" + visible, "milestone stage" + visible}, "--yes")
+}
+
 // A step guest whose email belongs to a member of the org, or is at one of
 // its company domains while single sign-on is on, is refused by api-v2's
 // ValidGuestEmail. The import leaves such guests off, names each with the

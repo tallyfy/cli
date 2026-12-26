@@ -397,7 +397,7 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 			case inFile[s.anchor]:
 				deferred = append(deferred, i) // counts from a later step: set once that step exists
 			default:
-				ctx.Infof("warning: %s: its deadline counts from step %s, which is not in the file, so it gets the default deadline\n", where, s.anchor)
+				ctx.warnf("%s: its deadline counts from step %s, which is not in the file, so it gets the default deadline", where, s.anchor)
 			}
 		}
 
@@ -426,7 +426,7 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 			stageID, ok := newMilestone[s.stageKey]
 			if !ok {
 				if !warnedMilestone[s.stageKey] {
-					ctx.Infof("warning: milestone %s is not in the file, so its steps were imported without a milestone (export again to include milestones)\n", s.stageKey)
+					ctx.warnf("milestone %s is not in the file, so its steps were imported without a milestone (export again to include milestones)", s.stageKey)
 					warnedMilestone[s.stageKey] = true
 				}
 				continue
@@ -734,15 +734,15 @@ func (t *targetOrg) guestRefusal(email string) string {
 // and prints one warning for each kind it left off.
 func leaveOffRefused(ctx *Context, plan *importPlan, org string, t *targetOrg) {
 	if dropped := dropForeignAssignees(plan, t.users, t.groups); len(dropped) > 0 {
-		ctx.Infof("warning: %s, so the import leaves off %d assignee(s) that are not in org %s: %s\n",
+		ctx.warnf("%s, so the import leaves off %d assignee(s) that are not in org %s: %s",
 			plan.sourceDescription(), len(dropped), org, strings.Join(dropped, ", "))
 	}
 	if tag := dropMissingDefaultTag(plan, t.tags); tag != "" {
-		ctx.Infof("warning: %s, so the import leaves off the default tag %s, which is not in org %s\n",
+		ctx.warnf("%s, so the import leaves off the default tag %s, which is not in org %s",
 			plan.sourceDescription(), tag, org)
 	}
 	if dropped := dropRefusedGuests(plan, t); len(dropped) > 0 {
-		ctx.Infof("warning: %s, so the import leaves off %d guest(s) that org %s would refuse: %s\n",
+		ctx.warnf("%s, so the import leaves off %d guest(s) that org %s would refuse: %s",
 			plan.sourceDescription(), len(dropped), org, strings.Join(dropped, ", "))
 	}
 }

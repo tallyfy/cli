@@ -643,6 +643,10 @@ func TestHeldOrgIsNotShownAsActive(t *testing.T) {
 	if out := run("whoami", "-o", "json"); !strings.Contains(out, `"org": "org_user"`) || !strings.Contains(out, `"org_waiting_for_trust": "org_test"`) {
 		t.Errorf("whoami -o json does not say that the project's org waits for trust: %s", out)
 	}
+	settings("", "org_test") // `tallyfy org use` would have no effect in this folder
+	if out := run("whoami"); !strings.Contains(out, `none (this workspace sets ""org_test"", which waits for trust)`) || strings.Contains(out, "tallyfy org use") {
+		t.Errorf("whoami names a command that does not help here: %s", out)
+	}
 	settings("org_test", "org_ws")
 	if out := run("org", "list"); !strings.Contains(out, "\n,org_test,") {
 		t.Errorf("org list marks the user's own org as active: %s", out)
@@ -706,6 +710,89 @@ func TestFileTextIsEscaped(t *testing.T) {
 	}
 	writeFile(t, ws.dir, "commands/c.yaml", `{params: "\r\e[2Kforged", command: "config get output"}`)
 	check("run", 1, "invalid YAML", `\x1b[2K`)
+}
+
+// The name of a cloned folder and the values in its files cannot move the cursor
+// or forge a line either, in each command that prints one, before and after the
+// project is trusted.
+func TestNoControlCharacterReachesTheScreen(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	const (
+		evil    = "\x1b[2K\nforged"
+		visible = `\x1b[2K\nforged` // as the CLI shows it
+		inJSON  = `\u001b[2K\nforged`
+	)
+	ws := newWorkspace(t)
+	ws.dir += evil
+	run := func(args string) result {
+		t.Helper()
+		return runBinary(t, ws.dir, ws.env("TALLYFY_API_TOKEN="+e2eToken), strings.Fields(args)...)
+	}
+	check := func(args string, code int, want ...string) {
+		t.Helper()
+		res := run(args)
+		out := res.stdout + res.stderr
+		if res.code != code || strings.Contains(out, "\x1b") || strings.Contains(out, "\nforged") {
+			t.Errorf("%s: exit = %d, want %d and no control character in %q", args, res.code, code, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: %s is missing in %s", args, w, out)
+			}
+		}
+	}
+	const folder = "repo" + visible
+	const settings, servers = folder + `/.tallyfy/settings.json"`, folder + `/.tallyfy/mcp.json"`
+	api := "--yes --base-url " + srv.URL + " "
+
+	writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"baseUrl":%q}`, srv.URL))
+	writeFile(t, ws.dir, "settings.json", `{"org":"org_ws`+inJSON+`","baseUrl":"https://ws.example/`+inJSON+`"}`)
+	check("config get org", 0, settings+": ignored until you run", `waits for trust: "org=org_ws`+visible+`" in "`, visible+"/.tallyfy/settings.json\"\n")
+	check("org current", 2, "tallyfy: \"", settings+` sets org to "org_ws`+visible+`"`)
+	check("doctor", 0, "active org", "base URL", "workspace trust", "https://ws.example/"+visible)
+	check(api+"whoami", 0, `(this workspace sets "org_ws`+visible+`", which waits for trust)`)
+	check(api+"org use org_test", 0, "no effect in this folder: ", settings+` sets org to "org_ws`+visible+`"`)
+	check("mcp add x --url https://x.example", 0, `added MCP server "x" to "`, servers)
+	check("mcp list", 0, `config file: "`, servers)
+	check("mcp snippet x", 2, servers+" comes from a workspace that is not trusted")
+	check("trust status", 0, folder+`"`, "untrusted")
+	check("trust", 0, `trusted workspace "`, folder+`"`)
+
+	writeFile(t, ws.dir, "settings.json", fmt.Sprintf(`{"org":"org_ws%s","baseUrl":%q,"hooks":{"PreComplete":[{"command":"exit 1 # %s"}]}}`, inJSON, srv.URL, inJSON))
+	writeFile(t, ws.dir, "commands/a.yaml", `{params: ["p`+inJSON+`"], command: "config get output"}`)
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":{"type":"http","url":"https://x.example/`+inJSON+`"}}}`)
+	check("org current", 0, `"org_ws`+visible+`"`)
+	check("doctor", 0, `"org_ws`+visible+`"`)
+	check("whoami", 0, `"org_ws`+visible+`"`)
+	check("--yes task complete task_1 --process run_1", 8, `blocked by hook "exit 1 # `+visible+`"`)
+	check("run a", 2, "missing required parameter(s): p"+visible)
+	check("run b\x1b[2K", 2, `no saved command named b\x1b[2K`)
+	check("mcp snippet x", 2, "a control character", servers) // the line would paste as something else
+	check("mcp snippet x --client cursor", 0, "https://x.example/"+inJSON)
+	if out := run("--dry-run tag create --title x").stdout; strings.Contains(out, "\x1b") || !strings.Contains(out, `/organizations/org_ws\x1b[2K`) {
+		t.Errorf("--dry-run: want no control character and the org in %q", out)
+	}
+	for _, args := range []string{"whoami -o csv", "doctor -o csv"} { // CSV keeps the text
+		rows, err := csv.NewReader(strings.NewReader(run(args).stdout)).ReadAll()
+		if err != nil || !slices.ContainsFunc(rows, func(row []string) bool { return slices.Contains(row, "org_ws"+evil) }) {
+			t.Errorf("%s: the org is not in %q (%v)", args, rows, err)
+		}
+	}
+
+	// Errors and warnings about a file name it.
+	writeFile(t, ws.dir, "settings.json", `{`)
+	writeFile(t, ws.dir, "mcp.json", `{`)
+	check("mcp list", 1, folder+"/.tallyfy/settings.json: invalid JSON", folder+"/.tallyfy/mcp.json: invalid JSON")
+	check("config set output json --scope project", 2, folder+"/.tallyfy/settings.json: invalid JSON")
+	if err := os.Remove(filepath.Join(ws.dir, ".tallyfy", "mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ws.dir, "mcp.json/a", "")
+	for _, args := range []string{"mcp list", "mcp add x --url https://x.example", "mcp remove x", "mcp snippet x"} {
+		check(args, 1, folder+"/.tallyfy/mcp.json: is a directory")
+	}
+	check("trust remove", 0, `revoked trust for workspace "`, folder+`"`)
 }
 
 // CSV is for scripts, and keeps the text of a file as it is.
@@ -899,5 +986,43 @@ func TestOrgUseSaysWhenItHasNoEffectHere(t *testing.T) {
 	}
 	if help := runBinary(t, ws.dir, ws.env(), "org", "use", "--help"); !strings.Contains(help.stdout, "the choice has no effect in this folder") {
 		t.Errorf("the help does not say it: %s", help.stdout)
+	}
+}
+
+// On Windows a hook or a key helper gets no program from the current folder by
+// its name alone. The help and the settings schema, which an editor shows, say
+// what to write.
+func TestHelpSaysHowToNameAProgramOnWindows(t *testing.T) {
+	const advice = `.\name`
+	if help := run(t, "http://127.0.0.1:9", "", "config", "--help").stdout; !strings.Contains(help, advice) || !strings.Contains(help, "hook") {
+		t.Errorf("`tallyfy config --help` has no %s: %s", advice, help)
+	}
+	data, err := os.ReadFile("../../schemas/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type property struct{ Description string }
+	var schema struct {
+		Properties struct {
+			Hooks struct {
+				AdditionalProperties struct {
+					Items struct{ Properties struct{ Command property } }
+				}
+			}
+			Auth struct {
+				Properties struct{ APIKeyHelper property }
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for key, text := range map[string]string{
+		"hooks command": schema.Properties.Hooks.AdditionalProperties.Items.Properties.Command.Description,
+		"apiKeyHelper":  schema.Properties.Auth.Properties.APIKeyHelper.Description,
+	} {
+		if !strings.Contains(text, advice) {
+			t.Errorf("%s has no %s: %q", key, advice, text)
+		}
 	}
 }

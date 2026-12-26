@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/config"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 func init() {
@@ -23,7 +24,11 @@ merge. Use ` + "`config list --show-sources`" + ` to see which file set each val
 
 Until you run ` + "`tallyfy trust`" + ` in a project, its two files (project and local
 scope) can only make the CLI stricter, for example with deny rules. Every other
-setting in them waits, and ` + "`config list`, `config get` and `doctor`" + ` mark it.`,
+setting in them waits, and ` + "`config list`, `config get` and `doctor`" + ` mark it.
+
+On Windows, a hook or auth.apiKeyHelper that names a program without a path gets
+it from your PATH, and not from the current folder. For a program or a script in
+the current folder, write .\name or its full path.`,
 		}
 		cmd.AddCommand(configGetCmd(), configSetCmd(), configListCmd())
 		root.AddCommand(cmd)
@@ -50,10 +55,10 @@ such a value in a script.`,
 			if !ok {
 				return &UsageError{Msg: "unknown setting " + key + " (run `tallyfy config list`)"}
 			}
-			ctx.Printf("%s\n", printable(val))
+			ctx.Printf("%s\n", output.Printable(val))
 			for _, h := range ctx.Cfg.Held {
 				if h.Key == key || strings.HasPrefix(h.Key, key+".") {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, h.File)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "waits for trust: %q in %s\n", h.Key+"="+h.Value, output.Printable(h.File))
 				}
 			}
 			return nil
@@ -80,7 +85,7 @@ Managed settings (/etc/tallyfy, %PROGRAMDATA%\Tallyfy) are read-only here.`,
 			}
 			scope, _ := cmd.Flags().GetString("scope")
 			if err := config.SetKey(scope, ctx.Cfg.ProjectDir, args[0], args[1]); err != nil {
-				return &UsageError{Msg: err.Error()}
+				return &UsageError{Msg: output.Printable(err.Error())}
 			}
 			ctx.Infof("set %s = %s (%s scope)\n", args[0], args[1], scope)
 			return nil

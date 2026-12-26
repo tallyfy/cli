@@ -37,7 +37,7 @@ Run this first whenever a command misbehaves.`,
 				rows := make([][]string, 0, len(checks))
 				items := make([]any, 0, len(checks))
 				for _, c := range checks {
-					rows = append(rows, []string{c.name, c.status, c.detail})
+					rows = append(rows, ctx.fileRow(c.name, c.status, c.detail))
 					items = append(items, map[string]string{"check": c.name, "status": c.status, "detail": c.detail})
 				}
 				return ctx.RenderList(cols, rows, items)

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -29,9 +30,6 @@ func init() {
 				}
 				name := strings.TrimSpace(me.FirstName + " " + me.LastName)
 				org := ctx.Org
-				if org == "" {
-					org = "(none - run `tallyfy org use <id>`)"
-				}
 				item := map[string]any{
 					"id":    me.ID,
 					"email": me.Email,
@@ -39,11 +37,14 @@ func init() {
 					"org":   ctx.Org,
 				}
 				if held, waits := ctx.Cfg.HeldValue("org"); waits {
-					org += fmt.Sprintf(" (this workspace sets %q, which waits for trust)", held.Value)
+					// `tallyfy org use` has no effect here, so it is not a way on.
+					org = fmt.Sprintf("%s (this workspace sets %q, which waits for trust)", cmp.Or(org, "none"), held.Value)
 					item["org_waiting_for_trust"] = held.Value
+				} else if org == "" {
+					org = "(none - run `tallyfy org use <id>`)"
 				}
 				cols := []string{"ID", "EMAIL", "NAME", "ORG"}
-				row := []string{me.ID.String(), me.Email, name, org}
+				row := append([]string{me.ID.String(), me.Email, name}, ctx.fileRow(org)...)
 				return ctx.RenderItem(cols, row, item)
 			},
 		})

@@ -5,6 +5,7 @@ import (
 
 	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/hooks"
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -115,7 +116,7 @@ for ` + "`tallyfy trust`" + `, the command says so.`,
 				return err
 			}
 			if held, waits := after.Cfg.HeldValue("org"); waits && held.Value != id {
-				ctx.Infof("note: this choice has no effect in this folder: %s sets org to %q, which waits for trust. Pass --org to choose another one here\n", held.File, held.Value)
+				ctx.Infof("note: this choice has no effect in this folder: %s sets org to %q, which waits for trust. Pass --org to choose another one here\n", output.Printable(held.File), held.Value)
 			}
 			return nil
 		},
@@ -138,7 +139,7 @@ func orgCurrentCmd() *cobra.Command {
 			if ctx.Org == "" {
 				return &UsageError{Msg: "no active organization (run `tallyfy org use <id>` or pass --org)"}
 			}
-			ctx.Printf("%s\n", ctx.Org)
+			ctx.Printf("%s\n", output.Printable(ctx.Org))
 			return nil
 		},
 	}

@@ -78,9 +78,9 @@ Non-interactive:
 				if !noBrowser {
 					_ = auth.OpenBrowser(loginURL)
 				}
-				fmt.Fprint(os.Stderr, "Paste your API token: ")
+				_, _ = fmt.Fprint(Stderr, "Paste your API token: ")
 				b, rerr := term.ReadPassword(int(os.Stdin.Fd()))
-				fmt.Fprintln(os.Stderr)
+				_, _ = fmt.Fprintln(Stderr)
 				if rerr != nil {
 					return fmt.Errorf("read token: %w", rerr)
 				}

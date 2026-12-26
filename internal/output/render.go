@@ -40,7 +40,8 @@ func Fields(cols []string, rows [][]string, items []any) Table {
 // Render writes t to w in the given mode. All modes end their output with a
 // trailing newline (when they emit anything at all).
 //
-//   - table: tabwriter-aligned columns, UPPERCASE headers, no borders.
+//   - table: tabwriter-aligned columns, UPPERCASE headers, no borders, with
+//     control characters escaped (see Screen).
 //   - json: JSONItems pretty-printed with 2-space indent; a single element is
 //     emitted as that object, multiple elements as an array, none as [].
 //   - csv: RFC 4180 via encoding/csv - header row from Columns, then Rows
@@ -67,7 +68,7 @@ func renderTable(w io.Writer, t Table) error {
 	if len(t.Columns) == 0 && len(t.Rows) == 0 {
 		return nil
 	}
-	tw := tabwriter.NewWriter(w, 2, 8, 2, ' ', 0)
+	tw := tabwriter.NewWriter(Screen(w), 2, 8, 2, ' ', 0)
 	if len(t.Columns) > 0 {
 		upper := make([]string, len(t.Columns))
 		for i, c := range t.Columns {
@@ -86,7 +87,7 @@ func renderTable(w io.Writer, t Table) error {
 }
 
 func renderJSON(w io.Writer, t Table) error {
-	enc := json.NewEncoder(w)
+	enc := json.NewEncoder(jsonScreen(w))
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if len(t.JSONItems) == 1 {
@@ -116,7 +117,7 @@ func renderCSV(w io.Writer, t Table) error {
 }
 
 func renderNDJSON(w io.Writer, t Table) error {
-	enc := json.NewEncoder(w)
+	enc := json.NewEncoder(jsonScreen(w))
 	enc.SetEscapeHTML(false)
 	for _, item := range t.JSONItems {
 		if err := enc.Encode(item); err != nil {

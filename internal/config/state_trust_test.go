@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -434,5 +435,20 @@ func TestTrustAgainWritesNothing(t *testing.T) {
 	}
 	if err := UntrustWorkspace(e.home); err != nil {
 		t.Errorf("removing trust that was never given: %v", err)
+	}
+}
+
+// The reason why no workspace can be trusted now names a path, so it is quoted
+// where it goes into a message.
+func TestTrustErrorIsPrintable(t *testing.T) {
+	r := &Resolved{TrustErr: errors.New("/home\x1b[2K\nforged: is a directory"), Held: []SourceInfo{{Key: "org", Value: "org_ws", File: "settings.json"}}}
+	for name, text := range map[string]string{
+		"NextStep":     r.NextStep(),
+		"HeldWarnings": strings.Join(r.HeldWarnings(), ""),
+		"StopIfHeld":   r.StopIfHeld("org", "pass --org").Error(),
+	} {
+		if strings.ContainsAny(text, "\x1b\n") || !strings.Contains(text, `/home\x1b[2K\nforged: is a directory`) {
+			t.Errorf("%s = %q, want the reason with escapes in it", name, text)
+		}
 	}
 }

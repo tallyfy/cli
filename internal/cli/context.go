@@ -98,14 +98,14 @@ func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	// `tallyfy update` starts in every version. It is the way to one that the
-	// managed settings allow.
+	// `tallyfy update` starts in every version, because the newest one can be one
+	// that the managed settings allow.
 	if err := config.VersionGate(cfg, version.Version); err != nil && cmd.CommandPath() != "tallyfy update" {
 		return nil, err
 	}
 	if warn {
 		for _, w := range cfg.Warnings {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", output.Printable(w))
 		}
 	}
 
@@ -239,7 +239,7 @@ func (c *Context) FirePre(event string, payload hooks.Payload, tokenResource, to
 	tok := permissions.Token{Resource: tokenResource, Verb: tokenVerb}
 	warns, err := hooks.NewRunner(c.hookOptions(tok)).Fire(event, c.Cfg.Hooks[event], payload)
 	for _, w := range warns {
-		fmt.Fprintln(os.Stderr, "warning:", w)
+		_, _ = fmt.Fprintln(Stderr, "warning:", w)
 	}
 	return err
 }
@@ -255,7 +255,7 @@ func (c *Context) FirePost(event string, payload hooks.Payload, tokenResource, t
 	tok := permissions.Token{Resource: tokenResource, Verb: tokenVerb}
 	warns, _ := hooks.NewRunner(c.hookOptions(tok)).Fire(event, c.Cfg.Hooks[event], payload)
 	for _, w := range warns {
-		fmt.Fprintln(os.Stderr, "warning:", w)
+		_, _ = fmt.Fprintln(Stderr, "warning:", w)
 	}
 }
 
@@ -277,7 +277,7 @@ func (c *Context) confirm(prompt string) bool {
 	if !c.Interactive {
 		return false
 	}
-	fmt.Fprintf(os.Stderr, "%s [y/N]: ", prompt)
+	_, _ = fmt.Fprintf(Stderr, "%s [y/N]: ", prompt)
 	var answer string
 	_, _ = fmt.Fscanln(os.Stdin, &answer)
 	answer = strings.ToLower(strings.TrimSpace(answer))

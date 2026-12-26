@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -33,10 +34,11 @@ func (s *State) trusts(dir string) bool {
 }
 
 // namesDir reports whether an entry of the trust list stands for dir, a path
-// from trustEntry. It compares text, so that it never waits for another trusted
-// folder, such as one on a network drive that is gone. The file system decides
-// about names that may be two spellings of one. It is asked for each part of the
-// path that differs, so that a link in the entry never leads to dir.
+// from trustEntry. It compares text first, and asks the file system only about an
+// entry whose text may be another spelling of dir. So it does not wait for each
+// other trusted folder, such as one on a network drive that is gone. It asks for
+// each part of the path that differs, so that a link in the entry never leads to
+// dir.
 func namesDir(entry, dir string) bool {
 	const separator = string(filepath.Separator)
 	a, b := strings.Split(entry, separator), strings.Split(dir, separator)
@@ -184,8 +186,10 @@ func sameValue(key, a, b string) bool {
 	return a == b
 }
 
-// overruled reports whether managed settings decide key alone, so that the
-// workspace's value counts for nothing, trusted or not.
+// overruled reports whether managed settings leave nothing of the workspace's
+// value for key to wait for trust. A forced org replaces it. With managed rules
+// only, trust adds no allow rule and no default mode, and the deny rules of a
+// workspace apply without trust.
 func (r *Resolved) overruled(key string) bool {
 	return r.ForceOrg != "" && key == "org" ||
 		r.AllowManagedRulesOnly && strings.HasPrefix(key, "permissions.")
@@ -201,12 +205,13 @@ type NotTrustedError struct {
 }
 
 func (e *NotTrustedError) Error() string {
+	file := output.Printable(e.Held.File)
 	if e.Why != nil {
-		return fmt.Sprintf("%s sets %s to %q, and this workspace is not trusted: %v. To choose your own value, %s",
-			e.Held.File, e.Held.Key, e.Held.Value, e.Why, e.Instead)
+		return fmt.Sprintf("%s sets %s to %q, and this workspace is not trusted: %s. To choose your own value, %s",
+			file, e.Held.Key, e.Held.Value, output.Printable(e.Why.Error()), e.Instead)
 	}
 	return fmt.Sprintf("%s sets %s to %q, and this workspace is not trusted. Run `tallyfy trust` to use that value, or %s to choose your own",
-		e.Held.File, e.Held.Key, e.Held.Value, e.Instead)
+		file, e.Held.Key, e.Held.Value, e.Instead)
 }
 
 // HeldValue returns the workspace's value for key, if it waits for trust.
@@ -237,12 +242,12 @@ func (r *Resolved) HeldWarnings() []string {
 	}
 	var out []string
 	for _, file := range sortedKeys(names) {
-		ignored := strings.Join(names[file], ", ")
+		path, ignored := output.Printable(file), strings.Join(names[file], ", ")
 		if r.TrustErr != nil {
-			out = append(out, fmt.Sprintf("%s: ignored: %s (%v). To choose your own values, pass flags such as --org and --base-url", file, ignored, r.TrustErr))
+			out = append(out, fmt.Sprintf("%s: ignored: %s (%s). To choose your own values, pass flags such as --org and --base-url", path, ignored, output.Printable(r.TrustErr.Error())))
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s: ignored until you run `tallyfy trust`: %s", file, ignored))
+		out = append(out, fmt.Sprintf("%s: ignored until you run `tallyfy trust`: %s", path, ignored))
 	}
 	return out
 }
@@ -251,7 +256,7 @@ func (r *Resolved) HeldWarnings() []string {
 // workspace cannot be trusted now.
 func (r *Resolved) NextStep() string {
 	if r.TrustErr != nil {
-		return r.TrustErr.Error()
+		return output.Printable(r.TrustErr.Error())
 	}
 	return "run `tallyfy trust` to allow it"
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/mcpconfig"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 func init() {
@@ -48,7 +49,7 @@ server that is off.`,
 			}
 			f, err := mcpconfig.Load(ctx.Cfg.ProjectDir)
 			if err != nil {
-				return err
+				return fileError(err)
 			}
 			cols := []string{"NAME", "TYPE", "URL/COMMAND", "STATUS"}
 			rows := make([][]string, 0, len(f.MCPServers))
@@ -60,7 +61,7 @@ server that is off.`,
 				rows = append(rows, ctx.fileRow(name, s.Type, target, status))
 				items = append(items, map[string]any{"name": name, "server": s, "status": status})
 			}
-			ctx.Infof("config file: %s\n", mcpconfig.Path(ctx.Cfg.ProjectDir))
+			ctx.Infof("config file: %s\n", output.Printable(mcpconfig.Path(ctx.Cfg.ProjectDir)))
 			return ctx.RenderList(cols, rows, items)
 		},
 	}
@@ -109,13 +110,13 @@ func mcpAddCmd() *cobra.Command {
 
 			f, err := mcpconfig.Load(ctx.Cfg.ProjectDir)
 			if err != nil {
-				return err
+				return fileError(err)
 			}
 			mcpconfig.Add(f, name, server)
 			if err := mcpconfig.Save(ctx.Cfg.ProjectDir, f); err != nil {
-				return err
+				return fileError(err)
 			}
-			ctx.Infof("added MCP server %q to %s\n", name, mcpconfig.Path(ctx.Cfg.ProjectDir))
+			ctx.Infof("added MCP server %q to %s\n", name, output.Printable(mcpconfig.Path(ctx.Cfg.ProjectDir)))
 			return nil
 		},
 	}
@@ -138,13 +139,13 @@ func mcpRemoveCmd() *cobra.Command {
 			name := args[0]
 			f, err := mcpconfig.Load(ctx.Cfg.ProjectDir)
 			if err != nil {
-				return err
+				return fileError(err)
 			}
 			if !mcpconfig.Remove(f, name) {
 				return &UsageError{Msg: "no MCP server named " + name}
 			}
 			if err := mcpconfig.Save(ctx.Cfg.ProjectDir, f); err != nil {
-				return err
+				return fileError(err)
 			}
 			ctx.Infof("removed MCP server %q\n", name)
 			return nil
@@ -187,11 +188,12 @@ your settings turn off is refused, and ` + "`tallyfy mcp list`" + ` marks it.
 
 // mcpSnippet returns the configuration block for one server of mcp.json, and a
 // note for the user, which is "" when there is nothing to say. It refuses a
-// server that is off, and one from a folder that the user does not trust.
+// server that is off, one from a folder that the user does not trust, and one
+// with a control character.
 func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string, err error) {
 	f, err := mcpconfig.Load(cfg.ProjectDir)
 	if err != nil {
-		return "", "", err
+		return "", "", fileError(err)
 	}
 	server, ok := f.MCPServers[name]
 	if !ok {
@@ -200,7 +202,7 @@ func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string
 	if status := mcpStatus(cfg, name); status != "" {
 		return "", "", &UsageError{Msg: "MCP server " + name + " is " + status + ". `tallyfy config list --show-sources` names the file that says so"}
 	}
-	path := mcpconfig.Path(cfg.ProjectDir)
+	path := output.Printable(mcpconfig.Path(cfg.ProjectDir))
 	switch {
 	case cfg.ProjectDir != "" && !cfg.Trusted:
 		return "", "", &UsageError{Msg: path + " comes from a workspace that is not trusted; " + cfg.NextStep()}
@@ -212,6 +214,9 @@ func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string
 	snippet, note, err = mcpconfig.Snippet(runtime.GOOS, client, name, server)
 	if err != nil {
 		return "", "", &UsageError{Msg: err.Error()}
+	}
+	if output.EscapeControl(snippet) != snippet { // with escapes it would paste as something else
+		return "", "", &UsageError{Msg: "MCP server " + name + " has a control character in it, and a terminal would act on that. Take it out in " + path}
 	}
 	return snippet, note, nil
 }

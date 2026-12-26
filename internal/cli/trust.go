@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/config"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 func init() {
@@ -58,9 +59,9 @@ next.
 					return err
 				}
 				if err := config.TrustWorkspace(ctx.Cfg.ProjectDir); err != nil {
-					return err
+					return fileError(err)
 				}
-				ctx.Infof("trusted workspace %s\n", ctx.Cfg.ProjectDir)
+				ctx.Infof("trusted workspace %s\n", output.Printable(ctx.Cfg.ProjectDir))
 				return nil
 			},
 		}
@@ -81,13 +82,13 @@ func trustStatusCmd() *cobra.Command {
 			}
 			trusted, err := config.WorkspaceTrusted(dir)
 			if err != nil {
-				return err
+				return fileError(err)
 			}
 			status := "untrusted"
 			if trusted {
 				status = "trusted"
 			}
-			return ctx.RenderItem([]string{"WORKSPACE", "STATUS"}, []string{dir, status},
+			return ctx.RenderItem([]string{"WORKSPACE", "STATUS"}, ctx.fileRow(dir, status),
 				map[string]any{"workspace": dir, "trusted": trusted})
 		},
 	}
@@ -105,9 +106,9 @@ func trustRemoveCmd() *cobra.Command {
 				return err
 			}
 			if err := config.UntrustWorkspace(dir); err != nil {
-				return err
+				return fileError(err)
 			}
-			ctx.Infof("revoked trust for workspace %s\n", dir)
+			ctx.Infof("revoked trust for workspace %s\n", output.Printable(dir))
 			return nil
 		},
 	}

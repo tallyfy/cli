@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tallyfy/cli/internal/config"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 // Event names, mirroring spec §6.7.
@@ -72,10 +73,11 @@ type BlockError struct {
 }
 
 func (e *BlockError) Error() string {
+	msg := "blocked by hook " + output.Printable(e.HookDesc)
 	if e.Stderr != "" {
-		return "blocked by hook " + e.HookDesc + ": " + e.Stderr
+		msg += ": " + e.Stderr
 	}
-	return "blocked by hook " + e.HookDesc
+	return msg
 }
 
 // Options configures a Runner.

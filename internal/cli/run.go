@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/internal/saved"
 )
 
@@ -47,7 +47,7 @@ list then shows both, so that you can read the project's one before you trust it
 				trusted := ctx.Cfg.Trusted
 				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir, trusted)
 				if err != nil {
-					return errors.New(printable(err.Error())) // the error can hold text from a file
+					return fileError(err)
 				}
 
 				if name == "" {
@@ -59,14 +59,14 @@ list then shows both, so that you can read the project's one before you trust it
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
 				}
 				if !trusted && sc.Hides != nil {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", printable(sc.Hides.Path), name, ctx.Cfg.NextStep())
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", output.Printable(sc.Hides.Path), name, ctx.Cfg.NextStep())
 				}
 				if !trusted && sc.Source == "project" {
 					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
 				}
 				expanded, err := saved.Expand(*sc, params)
 				if err != nil {
-					return &UsageError{Msg: err.Error()}
+					return &UsageError{Msg: output.Printable(err.Error())}
 				}
 				expanded = append(expanded, passthrough...)
 
