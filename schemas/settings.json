@@ -9,7 +9,7 @@
     "$schema": { "type": "string" },
     "org": {
       "type": "string",
-      "description": "Default organization ID. Override per command with --org. In a project or local file it applies only after `tallyfy trust`. Until then, a command that acts in an organization stops when yours is another one."
+      "description": "Default organization ID. An empty value counts as not set. Override per command with --org. In a project or local file it applies only after `tallyfy trust`. Until then, a command that acts in an organization stops when yours is another one."
     },
     "baseUrl": {
       "type": "string",
@@ -87,7 +87,7 @@
               "enum": ["exec", "http"],
               "default": "exec"
             },
-            "command": { "type": "string", "description": "Exec hooks: the command to run." },
+            "command": { "type": "string", "description": "Exec hooks: the command to run. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path." },
             "url": { "type": "string", "description": "HTTP hooks: the endpoint to POST to. HTTP hooks do not run in this version." }
           }
         }
@@ -110,7 +110,7 @@
         },
         "apiKeyHelper": {
           "type": "string",
-          "description": "Shell command line that prints a token on stdout. Ignored in --settings. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one."
+          "description": "Shell command line that prints a token on stdout. Ignored in --settings. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one, or your own helper is the same command line. `tallyfy doctor` does not stop. It checks your own sign-in."
         },
         "forceOrg": {
           "type": "string",

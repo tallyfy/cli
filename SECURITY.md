@@ -64,7 +64,7 @@ Two more files of the project wait:
 - `.tallyfy/commands/`: `tallyfy run <name>` refuses a command that only the project has. When your own `~/.tallyfy/commands/` has a command of that name, yours runs, and a warning says that the project's one was skipped.
 - `.tallyfy/mcp.json`: `tallyfy mcp snippet` refuses to print a line for you to paste. The root folder of a drive does not count as a project and cannot be trusted. Move a project from there to a folder of its own.
 
-To see what a project would add, run `tallyfy config list --show-sources`, `tallyfy run` and `tallyfy mcp list`. They show the values, the command line of each saved command, and the address and command line of each MCP server. When a saved command has the same name as one of your own, the list shows both. In these tables, text with a control character is in quotes, with the character escaped. The tables show what the CLI would use. Read the `.tallyfy/` folder itself too before you trust it.
+To see what a project would add, run `tallyfy config list --show-sources`, `tallyfy run` and `tallyfy mcp list`. They show the values, the command line of each saved command, and the address and command line of each MCP server. For a hook they show the event and the command or address, and not its `matcher` or `type`. When a saved command has the same name as one of your own, the list shows both. In these tables and in messages, a control character in a value or in the name of a folder is written as an escape, such as `\x1b`. The tables show what the CLI would use. Read the `.tallyfy/` folder itself too before you trust it.
 
 Your user settings (`~/.tallyfy/settings.json`), managed settings, flags and environment variables need no trust. Keys that only managed settings can set, such as `permissions.allowManagedRulesOnly`, never apply from a project, trusted or not.
 
@@ -79,6 +79,10 @@ In CI, run `tallyfy trust` only for branches that the repository's owners contro
 ### HTTP hooks
 
 Hooks of type `http` do not run in this version, from any settings file. They need a list of allowed hosts, and no setting can fill it. The CLI skips them with a warning, and the command carries on.
+
+### Hooks and helpers on Windows
+
+A hook or an `auth.apiKeyHelper` that names a program or a script without a path gets it from your `PATH`, and not from the current folder. For one in the current folder, write `.\name` or its full path.
 
 ## Unsigned binaries
 

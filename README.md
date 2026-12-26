@@ -155,6 +155,8 @@ A hook gets a JSON event on its standard input. When it runs for `task complete`
 | `task_complete` | `true` or `false`. It is `false` while other people still have to complete the task | `PostComplete` |
 | `is_approved` | `true` or `false`, the answer of the whole task. It is there only once the task has one | `PostComplete` |
 
+On Windows, a hook that names a program or a script without a path gets it from your `PATH`, and not from the current folder. For one in the current folder, write `.\name` or its full path. The same goes for `auth.apiKeyHelper`.
+
 When you are stuck:
 
 ```sh
