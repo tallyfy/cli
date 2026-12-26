@@ -25,7 +25,7 @@ var (
 // layer is one settings source about to be merged into a Resolved.
 type layer struct {
 	scope Scope
-	file  string // absolute path, "(--settings inline)", "(flag)" or "(env ...)"
+	file  string // path (for --settings as typed), "(--settings inline)", "(flag)" or "(env ...)"
 	s     *Settings
 }
 
@@ -44,7 +44,9 @@ func Load(o Overrides) (*Resolved, error) {
 	}
 	r.ProjectDir, r.Trusted, r.TrustErr = projectDir, trusted, trustErr
 	if !trusted {
-		// What waits for trust is what trusting the workspace would change.
+		// A value of the workspace waits for trust when it is in force only in a
+		// merge that trusts the workspace. An empty org does not show up here when
+		// `tallyfy org use` chose one, because with trust that choice is in force.
 		all, err := merge(layers, true)
 		if err != nil {
 			return nil, err

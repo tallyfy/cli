@@ -13,9 +13,9 @@ import (
 // When the running version falls outside a parseable bound, the returned
 // error tells the user the managed policy requires a version range.
 //
-// Note: implemented with an internal semver-ish comparator because
-// golang.org/x/mod is not a module dependency (adding dependencies is out of
-// scope for this package).
+// It compares with its own small parser, and not with golang.org/x/mod/semver as
+// internal/update does. That package takes no version without a "v", and it does
+// not say what is wrong with one that it cannot read. The warnings here say it.
 func VersionGate(r *Resolved, current string) error {
 	minBound, maxBound := r.RequiredMinimumVersion, r.RequiredMaximumVersion
 	if minBound == "" && maxBound == "" {

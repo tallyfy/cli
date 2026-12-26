@@ -25,7 +25,7 @@ type Context struct {
 	Cred *auth.Credential
 	API  *tallyfy.Client
 
-	Org string // effective org (managed forceOrg > --org > state.json current > settings)
+	Org string // effective org (managed settings > --org > other settings files > `tallyfy org use`)
 
 	OutputMode  output.Mode
 	Interactive bool // stdin AND stdout are TTYs and --no-input not set
