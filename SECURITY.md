@@ -70,7 +70,7 @@ Your user settings (`~/.tallyfy/settings.json`), managed settings, flags and env
 
 ### What trust covers
 
-Trust belongs to the path of the project folder, with symbolic links resolved. A link that you point at another folder later does not take the trust along. Trust stays when the files change, and also when you delete the folder and put another repository at the same path. Whatever arrives there later is trusted, so look at the `.tallyfy/` folder each time a change to it comes in. `tallyfy trust remove` takes the trust away.
+Trust belongs to the path of the project folder, with symbolic links resolved. A link that you point at another folder later does not take the trust along. On Windows a directory junction is not resolved. Trust that you give in one belongs to the path of the junction, wherever it leads, so run `tallyfy trust` in the folder itself. Trust stays when the files change, and also when you delete the folder and put another repository at the same path. Whatever arrives there later is trusted, so look at the `.tallyfy/` folder each time a change to it comes in. `tallyfy trust remove` takes the trust away.
 
 Your trust list is in `~/.tallyfy/state.json`, so trusting a project needs a home folder. Where there is none, for example in a container that does not set `HOME`, no project is trusted. The warning and the error then say why, and you can name the values yourself with the flags and variables above.
 
