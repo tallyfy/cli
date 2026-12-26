@@ -1,0 +1,147 @@
+package config
+
+import (
+	"bufio"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// One command at a time holds the lock. That also holds when a killed command
+// left its file behind, and when the file of the one that holds it is old,
+// because that command was suspended for a while.
+func TestOneLockAtATime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	makeOld := func() {
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path+".lock", old, old); err != nil {
+			t.Error(err)
+		}
+	}
+	writeFileT(t, path+".lock", "")
+	makeOld()
+
+	const commands, rounds = 8, 10
+	var holders, turns atomic.Int32
+	var wg sync.WaitGroup
+	for range commands {
+		wg.Go(func() {
+			for range rounds {
+				unlock, err := lockFile(path)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if n := holders.Add(1); n != 1 {
+					t.Errorf("%d commands hold the lock at once", n)
+				}
+				makeOld()
+				time.Sleep(time.Millisecond)
+				turns.Add(1)
+				holders.Add(-1)
+				unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if n := turns.Load(); n != commands*rounds {
+		t.Errorf("%d turns, want %d", n, commands*rounds)
+	}
+}
+
+// A command that cannot take the lock says why. It waits only while another
+// command holds it, and goes on where the file system has no locks.
+func TestLockThatCannotBeTaken(t *testing.T) {
+	e := setupTestEnv(t)
+	oldWait, oldTry := lockWait, tryLock
+	t.Cleanup(func() { lockWait, tryLock = oldWait, oldTry })
+
+	unlock, err := lockFile(filepath.Join(e.home, ".tallyfy", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockWait = 50 * time.Millisecond
+	if err := TrustWorkspace(e.project); err == nil || !strings.Contains(err.Error(), "another tallyfy command is changing") {
+		t.Errorf("the lock is taken: %v, want an error that says so", err)
+	}
+	unlock()
+
+	lockWait = oldWait
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{syscall.EACCES, "state.json.lock: " + syscall.EACCES.Error()},
+		{syscall.ENOSYS, ""},
+	} {
+		tryLock = func(*os.File) (bool, error) { return false, tc.err }
+		start, got := time.Now(), ""
+		if err := TrustWorkspace(e.project); err != nil {
+			got = err.Error()
+		}
+		if !strings.HasSuffix(got, tc.want) || trusts(e.project) != (got == "") || time.Since(start) > lockWait/2 {
+			t.Errorf("the system says %v: %q after %s, want %q at once", tc.err, got, time.Since(start), tc.want)
+		}
+	}
+}
+
+// The lock ends with the command that holds it, also when that one is killed.
+// The test starts itself as the other command.
+func TestLockEndsWithItsCommand(t *testing.T) {
+	const variable = "TEST_HOLD_LOCK_ON"
+	if path := os.Getenv(variable); path != "" {
+		unlock, err := lockFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		_, _ = os.Stdout.WriteString("locked\n")
+		time.Sleep(time.Minute)
+		return
+	}
+	path := filepath.Join(t.TempDir(), "file")
+	other := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	other.Env = append(os.Environ(), variable+"="+path)
+	out, err := other.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); !strings.Contains(line, "locked") {
+		t.Fatalf("the other command says %q (%v)", line, err)
+	}
+
+	taken := make(chan error, 1)
+	go func() {
+		unlock, err := lockFile(path)
+		if err == nil {
+			unlock()
+		}
+		taken <- err
+	}()
+	select {
+	case err := <-taken:
+		t.Fatalf("did not wait for the other command (%v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := other.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-taken:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the lock is still in the way 5 seconds after its command was killed")
+	}
+}

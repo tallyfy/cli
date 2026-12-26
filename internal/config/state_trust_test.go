@@ -316,33 +316,28 @@ func TestStateKeepsChangesMadeAtOnce(t *testing.T) {
 	if err != nil || len(st.TrustedWorkspaces) != each || st.CurrentOrg != "org_new" {
 		t.Errorf("state = %+v (%v), want %d folders and org_new", st, err, each)
 	}
-	if left, err := filepath.Glob(filepath.Join(e.home, ".tallyfy", "*lock*")); err != nil || len(left) != 0 {
+	if left, err := filepath.Glob(filepath.Join(e.home, ".tallyfy", ".*tmp*")); err != nil || len(left) != 0 {
 		t.Errorf("left behind: %q (%v)", left, err)
 	}
 }
 
-// A change waits while another command holds the lock. A lock that a command
-// left behind when it was killed counts for nothing.
+// A change waits while another command holds the lock. A lock file that no
+// command holds is in nobody's way.
 func TestStateLock(t *testing.T) {
 	e := setupTestEnv(t)
-	lock := writeFileT(t, filepath.Join(e.home, ".tallyfy", "state.json.lock"), "")
+	unlock, err := lockFile(filepath.Join(e.home, ".tallyfy", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	const held = 300 * time.Millisecond
 	start := time.Now()
-	time.AfterFunc(held, func() { _ = os.Remove(lock) })
+	time.AfterFunc(held, unlock)
 	if err := TrustWorkspace(e.project); err != nil || time.Since(start) < held {
 		t.Errorf("done after %s (%v), want a wait of %s for the other command", time.Since(start), err, held)
 	}
-
-	writeFileT(t, lock, "")
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(lock, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := UntrustWorkspace(e.project); err != nil || trusts(e.project) {
-		t.Errorf("an old lock is in the way: %v", err)
-	}
-	if _, err := os.Stat(lock); err == nil {
-		t.Error("the old lock is still there")
+	start = time.Now()
+	if err := UntrustWorkspace(e.project); err != nil || trusts(e.project) || time.Since(start) > lockWait/2 {
+		t.Errorf("done after %s (%v), want no wait for the lock file alone", time.Since(start), err)
 	}
 }
 
