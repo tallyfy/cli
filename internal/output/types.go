@@ -22,12 +22,13 @@ var ValidModes = []Mode{ModeTable, ModeJSON, ModeCSV, ModeNDJSON}
 // Parse validates and normalizes a mode string ("" -> ModeTable).
 // Implemented in render.go.
 
-// Table is renderable tabular data. Rows are pre-stringified by commands;
-// JSONItems carries the original objects so json/ndjson output is lossless.
+// Table is renderable tabular data. Rows are pre-stringified by commands, for
+// table and csv output. JSONItems are the objects that json and ndjson output
+// prints.
 type Table struct {
 	Columns []string
 	Rows    [][]string
-	// JSONItems, when non-nil, is used for json/csv/ndjson modes instead of
-	// Rows (one element per row; typically the raw API objects).
+	// JSONItems holds one element per row. An element that is a struct prints
+	// only the fields that struct has.
 	JSONItems []any
 }

@@ -18,8 +18,9 @@ var Stdout io.Writer = os.Stdout
 var Stderr io.Writer = os.Stderr
 
 // RenderList renders a collection in the context's output mode. columns and
-// rows drive table/csv output; items carries the original API objects so
-// json/ndjson output is lossless. len(items) should equal len(rows).
+// rows drive table/csv output, and items drive json/ndjson output. An item that
+// is a struct of pkg/tallyfy prints only the fields that struct has.
+// len(items) should equal len(rows).
 func (c *Context) RenderList(columns []string, rows [][]string, items []any) error {
 	return output.Render(Stdout, c.OutputMode, output.Table{
 		Columns:   columns,

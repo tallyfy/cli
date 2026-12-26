@@ -26,6 +26,11 @@ func TestMatchesMatcher(t *testing.T) {
 		{"org scope mismatch", "Blueprint(delete)@org_a", tok, "org_b", false, false},
 		{"org scope vs no org", "Blueprint(delete)@org_a", tok, "", false, false},
 		{"star org matches any", "Blueprint(delete)@*", tok, "org_zzz", true, false},
+		{"complete matches an approval", "Task(complete)", Token{Resource: "Task", Verb: "approve"}, "org_a", true, false},
+		{"complete matches a rejection", "Task(complete)", Token{Resource: "Task", Verb: "reject"}, "org_a", true, false},
+		{"complete in another org", "Task(complete)@org_b", Token{Resource: "Task", Verb: "approve"}, "org_a", false, false},
+		{"approve does not match complete", "Task(approve)", Token{Resource: "Task", Verb: "complete"}, "org_a", false, false},
+		{"approve does not match reject", "Task(approve)", Token{Resource: "Task", Verb: "reject"}, "org_a", false, false},
 		{"malformed matcher", "Blueprint(", tok, "org_a", false, true},
 		{"malformed matcher empty verb", "Blueprint()", tok, "org_a", false, true},
 	}

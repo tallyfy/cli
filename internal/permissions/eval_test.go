@@ -334,6 +334,37 @@ func TestEvaluateMatrix(t *testing.T) {
 	}
 }
 
+// Answering an approval task completes it. So deny and ask rules for
+// Task(complete) apply to an answer, and an allow rule does not.
+func TestEvaluateAnswerCompletesTheTask(t *testing.T) {
+	complete := func(scope config.Scope) []Rule { return []Rule{mustRule(t, "task(Complete)@org_a", scope)} }
+	for _, tc := range []struct {
+		name string
+		in   Input // Token and Org are set below
+		want Decision
+	}{
+		{"managed deny", Input{Deny: complete(config.ScopeManaged), Allow: []Rule{mustRule(t, "Task(*)", config.ScopeUser)}}, Deny},
+		{"deny", Input{Deny: complete(config.ScopeUser), DefaultMode: "allow"}, Deny},
+		{"ask", Input{AskRules: complete(config.ScopeUser), DefaultMode: "allow"}, Ask},
+		{"allow", Input{Allow: complete(config.ScopeUser), DefaultMode: "deny"}, Deny},
+		{"managed allow only", Input{Allow: complete(config.ScopeManaged), AllowManagedRulesOnly: true, DefaultMode: "allow"}, Deny},
+		{"deny for reopening", Input{Deny: []Rule{mustRule(t, "Task(reopen)", config.ScopeUser)}, DefaultMode: "allow"}, Allow},
+	} {
+		for _, verb := range []string{"approve", "reject"} {
+			tc.in.Token, tc.in.Org = Token{Resource: "Task", Verb: verb}, "org_a"
+			if res := Evaluate(tc.in); res.Decision != tc.want {
+				t.Errorf("%s, Task(%s): Decision = %s, want %s (reason: %s)", tc.name, verb, res.Decision, tc.want, res.Reason)
+			}
+		}
+	}
+
+	// It works in one direction only: a rule for an answer leaves completing alone.
+	in := Input{Token: Token{Resource: "Task", Verb: "complete"}, Deny: []Rule{mustRule(t, "Task(approve)", config.ScopeUser)}, DefaultMode: "allow"}
+	if res := Evaluate(in); res.Decision != Allow {
+		t.Errorf("deny Task(approve), Task(complete): Decision = %s, want allow", res.Decision)
+	}
+}
+
 // TestEvaluateSkipsInvalidRulesNever documents that Evaluate trusts its
 // inputs: rules arrive pre-parsed via Parse (invalid raw strings never
 // become Rule values), so a zero Rule matches nothing but wildcard-free

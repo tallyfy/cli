@@ -366,15 +366,17 @@ func (c *Client) UpdateRunTask(ctx context.Context, org, runID, taskID string, p
 }
 
 // completeBody is the completed-tasks request payload (Swagger: task_id
-// string; optional is_approved / override_user are not exposed here).
+// string, is_approved boolean; optional override_user is not exposed here).
 type completeBody struct {
-	TaskID string `json:"task_id"`
+	TaskID     string `json:"task_id"`
+	IsApproved *bool  `json:"is_approved,omitempty"`
 }
 
-// CompleteTask marks a process task complete.
-// POST /organizations/{org}/runs/{run}/completed-tasks with {"task_id": id}
-func (c *Client) CompleteTask(ctx context.Context, org, runID, taskID string) (*Task, error) {
-	t, _, err := doItem[Task](ctx, c, http.MethodPost, orgPath(org, "runs", runID, "completed-tasks"), nil, completeBody{TaskID: taskID})
+// CompleteTask marks a process task complete. An approval task needs
+// isApproved, the answer. Pass nil for any other task.
+// POST /organizations/{org}/runs/{run}/completed-tasks
+func (c *Client) CompleteTask(ctx context.Context, org, runID, taskID string, isApproved *bool) (*Task, error) {
+	t, _, err := doItem[Task](ctx, c, http.MethodPost, orgPath(org, "runs", runID, "completed-tasks"), nil, completeBody{TaskID: taskID, IsApproved: isApproved})
 	return t, err
 }
 
@@ -385,10 +387,11 @@ func (c *Client) ReopenTask(ctx context.Context, org, runID, taskID string) erro
 	return err
 }
 
-// CompleteOrgTask marks a standalone (one-off) task complete.
-// POST /organizations/{org}/completed-tasks with {"task_id": id}
-func (c *Client) CompleteOrgTask(ctx context.Context, org, taskID string) (*Task, error) {
-	t, _, err := doItem[Task](ctx, c, http.MethodPost, orgPath(org, "completed-tasks"), nil, completeBody{TaskID: taskID})
+// CompleteOrgTask marks a standalone (one-off) task complete. isApproved is as
+// for CompleteTask.
+// POST /organizations/{org}/completed-tasks
+func (c *Client) CompleteOrgTask(ctx context.Context, org, taskID string, isApproved *bool) (*Task, error) {
+	t, _, err := doItem[Task](ctx, c, http.MethodPost, orgPath(org, "completed-tasks"), nil, completeBody{TaskID: taskID, IsApproved: isApproved})
 	return t, err
 }
 

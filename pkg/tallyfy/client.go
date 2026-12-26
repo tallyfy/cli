@@ -200,14 +200,17 @@ func (c *Client) newRequest(ctx context.Context, method, u string, body []byte) 
 // {"message": "..."} whether or not an "error" key is present.
 func newAPIError(method, path string, resp *http.Response, raw []byte) *APIError {
 	msg := ""
+	var refused map[string]json.RawMessage
 	var env struct {
 		Message json.RawMessage `json:"message"`
+		Errors  json.RawMessage `json:"errors"`
 	}
-	if json.Unmarshal(raw, &env) == nil && len(env.Message) > 0 {
+	if json.Unmarshal(raw, &env) == nil {
 		var s string
 		if json.Unmarshal(env.Message, &s) == nil {
 			msg = s
 		}
+		_ = json.Unmarshal(env.Errors, &refused)
 	}
 	body := raw
 	if len(body) > errBodyCap {
@@ -220,6 +223,7 @@ func newAPIError(method, path string, resp *http.Response, raw []byte) *APIError
 		RequestID:  resp.Header.Get("X-Request-Id"),
 		Method:     method,
 		Path:       path,
+		refused:    refused,
 	}
 }
 

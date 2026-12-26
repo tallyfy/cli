@@ -189,8 +189,18 @@ func (c *Context) RequireOrg() (string, error) {
 }
 
 // Guard enforces the permission engine and fires the Pre* hook for a
-// mutating command. Call before any API mutation. meta becomes hook args.
+// mutating command, with payload. Call before any API mutation. An empty
+// hookEvent fires no hook.
 func (c *Context) Guard(resource, verb string, hookEvent string, payload hooks.Payload) error {
+	if err := c.CheckPermission(resource, verb); err != nil {
+		return err
+	}
+	return c.FirePre(hookEvent, payload, resource, verb)
+}
+
+// CheckPermission enforces the permission engine alone. Use it with FirePre in
+// place of Guard when a command has to read from the API before its hook runs.
+func (c *Context) CheckPermission(resource, verb string) error {
 	tok := permissions.Token{Resource: resource, Verb: verb}
 	res := permissions.Evaluate(permissions.Input{
 		Token:                 tok,
@@ -212,21 +222,26 @@ func (c *Context) Guard(resource, verb string, hookEvent string, payload hooks.P
 			return &PermissionDeniedError{Token: tok, Result: res}
 		}
 	}
+	return nil
+}
+
+// FirePre fires a Pre* hook, whose failure stops the command. An empty event
+// fires none.
+func (c *Context) FirePre(event string, payload hooks.Payload, tokenResource, tokenVerb string) error {
 	// Pre* hooks have side effects (exec/HTTP), so they never fire during a
 	// dry run - the preview reports intended API calls only.
-	if hookEvent != "" && !c.DryRun {
-		payload.Event = hookEvent
-		payload.Org = c.Org
-		payload.Timestamp = time.Now().UTC()
-		warns, err := hooks.NewRunner(c.hookOptions(tok)).Fire(hookEvent, c.Cfg.Hooks[hookEvent], payload)
-		for _, w := range warns {
-			fmt.Fprintln(os.Stderr, "warning:", w)
-		}
-		if err != nil {
-			return err
-		}
+	if event == "" || c.DryRun {
+		return nil
 	}
-	return nil
+	payload.Event = event
+	payload.Org = c.Org
+	payload.Timestamp = time.Now().UTC()
+	tok := permissions.Token{Resource: tokenResource, Verb: tokenVerb}
+	warns, err := hooks.NewRunner(c.hookOptions(tok)).Fire(event, c.Cfg.Hooks[event], payload)
+	for _, w := range warns {
+		fmt.Fprintln(os.Stderr, "warning:", w)
+	}
+	return err
 }
 
 // FirePost fires an advisory Post* hook (never fails the command).
