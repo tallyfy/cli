@@ -165,6 +165,84 @@ func TestTrustFollowsTheFolderNotTheSpelling(t *testing.T) {
 	}
 }
 
+// Some file systems, such as the one on a Mac, know a folder by several names
+// that hold other characters. Trust given with one name counts for each of them,
+// and so does taking it away. A file system that tells the names apart has two
+// folders, and trust in one says nothing about the other.
+func TestTrustFollowsEveryNameOfAFolder(t *testing.T) {
+	for _, names := range [][2]string{
+		{"Caf\u00e9", "Cafe\u0301"}, // an accent as part of the letter, and as a character of its own
+		{"stra\u00dfe", "STRASSE"},
+		{"Caf\u00e9/repo", "Cafe\u0301/repo"},
+	} {
+		for _, swap := range []bool{false, true} {
+			e := setupTestEnv(t)
+			given, other := filepath.Join(e.home, names[0]), filepath.Join(e.home, names[1])
+			if swap {
+				given, other = other, given
+			}
+			if err := os.MkdirAll(given, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(other)
+			oneFolder := err == nil
+			if err := os.MkdirAll(other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := TrustWorkspace(given); err != nil {
+				t.Fatal(err)
+			}
+			if !trusts(given) || trusts(other) != oneFolder {
+				t.Errorf("%+q is trusted: %t. So is %+q: %t, want %t", given, trusts(given), other, trusts(other), oneFolder)
+			}
+			// Both names can be on the list, from a version that took them for two.
+			if err := SaveState(&State{TrustedWorkspaces: []string{mustResolve(t, given), mustResolve(t, other)}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := UntrustWorkspace(other); err != nil {
+				t.Fatal(err)
+			}
+			if trusts(other) || trusts(given) == oneFolder {
+				t.Errorf("trust removed from %+q: it is trusted: %t. So is %+q: %t, want %t", other, trusts(other), given, trusts(given), !oneFolder)
+			}
+		}
+	}
+}
+
+// A folder that is replaced by a link to another one does not pass its trust on,
+// whatever characters its name has.
+func TestTrustDoesNotFollowALinkWithAnotherName(t *testing.T) {
+	e := setupTestEnv(t)
+	old, other := filepath.Join(e.home, "B\u00fcro"), filepath.Join(e.home, "Caf\u00e9")
+	for _, dir := range []string{old, other} {
+		if err := os.MkdirAll(filepath.Join(dir, "repo"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := TrustWorkspace(filepath.Join(old, "repo")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, old); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	if trusts(filepath.Join(old, "repo")) || trusts(filepath.Join(other, "repo")) {
+		t.Error("the trust moved along with the link")
+	}
+}
+
+func mustResolve(t *testing.T, dir string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
 // Trust stays with the folder that the user looked at. An entry that is a link
 // or a relative path, which only an earlier version or an edit by hand can have
 // written, trusts nothing.

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
@@ -33,18 +34,40 @@ func (s *State) trusts(dir string) bool {
 
 // namesDir reports whether an entry of the trust list stands for dir, a path
 // from trustEntry. It compares text, so that it never waits for another trusted
-// folder, such as one on a network drive that is gone. It looks up only an entry
-// that differs in letter case alone, because some file systems ignore case.
+// folder, such as one on a network drive that is gone. The file system decides
+// about names that may be two spellings of one. It is asked for each part of the
+// path that differs, so that a link in the entry never leads to dir.
 func namesDir(entry, dir string) bool {
-	if entry == dir {
-		return true
-	}
-	if !strings.EqualFold(entry, dir) {
+	const separator = string(filepath.Separator)
+	a, b := strings.Split(entry, separator), strings.Split(dir, separator)
+	if !slices.EqualFunc(a, b, maybeSameName) {
 		return false
 	}
-	a, errA := lstat(entry)
-	b, errB := lstat(dir)
-	return errA == nil && errB == nil && os.SameFile(a, b)
+	for i := range a {
+		if a[i] != b[i] && !sameFile(strings.Join(a[:i+1], separator), strings.Join(b[:i+1], separator)) {
+			return false
+		}
+	}
+	return true
+}
+
+// maybeSameName reports whether a file system can take two names for one. Many
+// ignore letter case. Outside ASCII there is more: an accent can be a part of
+// the letter or a character of its own, and a Mac takes a sharp s for ss.
+func maybeSameName(a, b string) bool {
+	return strings.EqualFold(a, b) || !isASCII(a) || !isASCII(b)
+}
+
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
+}
+
+// sameFile reports whether two paths lead to one file or folder. A link counts
+// as itself.
+func sameFile(a, b string) bool {
+	fa, errA := lstat(a)
+	fb, errB := lstat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 // WorkspaceTrusted reports whether the user trusts projectDir. When the trust
@@ -82,9 +105,9 @@ func TrustWorkspace(projectDir string) error {
 	})
 }
 
-// UntrustWorkspace removes projectDir from state.json, also when an earlier
-// version stored its path with the links in it. Removing a workspace that was
-// never trusted is not an error.
+// UntrustWorkspace removes projectDir from state.json, under every name the
+// folder has there, and also when an earlier version stored its path with the
+// links in it. Removing a workspace that was never trusted is not an error.
 func UntrustWorkspace(projectDir string) error {
 	if projectDir == "" {
 		return fmt.Errorf("no project directory to untrust")
@@ -96,7 +119,7 @@ func UntrustWorkspace(projectDir string) error {
 	return UpdateState(func(st *State) bool {
 		before := len(st.TrustedWorkspaces)
 		st.TrustedWorkspaces = slices.DeleteFunc(st.TrustedWorkspaces, func(entry string) bool {
-			return entry == projectDir || namesDir(entry, dir)
+			return namesDir(entry, projectDir) || namesDir(entry, dir)
 		})
 		return len(st.TrustedWorkspaces) < before
 	})
