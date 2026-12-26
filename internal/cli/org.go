@@ -107,7 +107,7 @@ for ` + "`tallyfy trust`" + `, the command says so.`,
 				return changed
 			})
 			if err != nil {
-				return err
+				return fileError(err)
 			}
 			ctx.Infof("active organization set to %s\n", id)
 			// What waits for trust depends on the org in use, so look again.

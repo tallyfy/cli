@@ -784,6 +784,8 @@ func TestNoControlCharacterReachesTheScreen(t *testing.T) {
 	writeFile(t, ws.dir, "settings.json", `{`)
 	writeFile(t, ws.dir, "mcp.json", `{`)
 	check("mcp list", 1, folder+"/.tallyfy/settings.json: invalid JSON", folder+"/.tallyfy/mcp.json: invalid JSON")
+	writeFile(t, ws.dir, "commands/a.yaml", `{`)
+	check("run", 1, "no saved commands loaded: ", folder+"/.tallyfy/commands/a.yaml: invalid YAML")
 	check("config set output json --scope project", 2, folder+"/.tallyfy/settings.json: invalid JSON")
 	if err := os.Remove(filepath.Join(ws.dir, ".tallyfy", "mcp.json")); err != nil {
 		t.Fatal(err)
@@ -792,7 +794,30 @@ func TestNoControlCharacterReachesTheScreen(t *testing.T) {
 	for _, args := range []string{"mcp list", "mcp add x --url https://x.example", "mcp remove x", "mcp snippet x"} {
 		check(args, 1, folder+"/.tallyfy/mcp.json: is a directory")
 	}
+	if err := os.RemoveAll(filepath.Join(ws.dir, ".tallyfy", "mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":{"type":"http","url":"https://x.example"}}}`)
+	if os.Geteuid() != 0 { // root can write to any folder
+		chmod := func(mode os.FileMode) {
+			t.Helper()
+			if err := os.Chmod(filepath.Join(ws.dir, ".tallyfy"), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chmod(0o500)
+		check("mcp add y --url https://y.example", 1, folder+"/.tallyfy/", "permission denied")
+		check("mcp remove x", 1, folder+"/.tallyfy/", "permission denied")
+		chmod(0o700)
+	}
 	check("trust remove", 0, `revoked trust for workspace "`, folder+`"`)
+
+	// The home folder can have such a name too.
+	ws.home += evil
+	writeFile(t, ws.home, "state.json/a", "")
+	for _, args := range []string{"trust", "trust status", "trust remove", api + "org use org_test"} {
+		check(args, 1, `tallyfy: "`, "home"+visible+"/.tallyfy/state.json: is a directory")
+	}
 }
 
 // CSV is for scripts, and keeps the text of a file as it is.
