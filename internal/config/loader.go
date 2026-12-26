@@ -45,8 +45,7 @@ func Load(o Overrides) (*Resolved, error) {
 	r.ProjectDir, r.Trusted, r.TrustErr = projectDir, trusted, trustErr
 	if !trusted {
 		// A value of the workspace waits for trust when it is in force only in a
-		// merge that trusts the workspace. An empty org does not show up here when
-		// `tallyfy org use` chose one, because with trust that choice is in force.
+		// merge that trusts the workspace.
 		all, err := merge(layers, true)
 		if err != nil {
 			return nil, err
@@ -528,7 +527,8 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		return true
 	}
 
-	if s.Org != nil {
+	// An empty org counts as not set. It clears no other org.
+	if s.Org != nil && *s.Org != "" {
 		r.Org = *s.Org
 		tr.setScalar("org", r.Org, ly.scope, ly.file)
 	}

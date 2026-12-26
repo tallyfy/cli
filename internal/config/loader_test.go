@@ -670,6 +670,40 @@ func TestOrgFromSettingsBeatsState(t *testing.T) {
 	}
 }
 
+// An empty org counts as not set in every settings file. It clears no other
+// org, before and after trust.
+func TestEmptyOrgCountsAsNotSet(t *testing.T) {
+	const empty = `{"org":""}`
+	for _, tc := range []struct {
+		name  string
+		write func(e *testEnv) Overrides
+		want  string
+	}{
+		{"user", func(e *testEnv) Overrides { e.writeUser(t, empty); return Overrides{} }, "org_state"},
+		{"project", func(e *testEnv) Overrides { e.writeProject(t, empty); return Overrides{} }, "org_user"},
+		{"local", func(e *testEnv) Overrides { e.writeLocal(t, empty); return Overrides{} }, "org_user"},
+		{"--settings", func(*testEnv) Overrides { return Overrides{SettingsArg: empty} }, "org_user"},
+		{"managed", func(e *testEnv) Overrides { e.writeManaged(t, "managed-settings.json", empty); return Overrides{} }, "org_user"},
+	} {
+		for _, trusted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s trusted=%t", tc.name, trusted), func(t *testing.T) {
+				e := setupTestEnv(t)
+				if err := SaveState(&State{CurrentOrg: "org_state"}); err != nil {
+					t.Fatal(err)
+				}
+				if trusted {
+					e.trust(t)
+				}
+				e.writeUser(t, `{"org":"org_user"}`)
+				r := mustLoad(t, tc.write(e))
+				if r.Org != tc.want || len(r.Held) != 0 || len(r.Warnings) != 0 {
+					t.Errorf("Org = %q, held = %v, warnings = %q, want %q and nothing that waits", r.Org, r.Held, r.Warnings, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestTypeMismatchedEntriesStripped(t *testing.T) {
 	e := setupTestEnv(t)
 	e.writeUser(t, `{
