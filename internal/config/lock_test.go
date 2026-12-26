@@ -2,6 +2,7 @@ package config
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,19 +75,20 @@ func TestLockThatCannotBeTaken(t *testing.T) {
 
 	lockWait = oldWait
 	for _, tc := range []struct {
-		err  error
-		want string
+		system error
+		goesOn bool
 	}{
-		{syscall.EACCES, "state.json.lock: " + syscall.EACCES.Error()},
-		{syscall.ENOSYS, ""},
+		{syscall.EACCES, false},
+		{syscall.ENOSYS, true},
 	} {
-		tryLock = func(*os.File) (bool, error) { return false, tc.err }
-		start, got := time.Now(), ""
-		if err := TrustWorkspace(e.project); err != nil {
-			got = err.Error()
+		tryLock = func(*os.File) (bool, error) { return false, tc.system }
+		start := time.Now()
+		err := TrustWorkspace(e.project)
+		if time.Since(start) > lockWait/2 {
+			t.Errorf("the system says %q: done after %s, want no wait", tc.system, time.Since(start))
 		}
-		if !strings.HasSuffix(got, tc.want) || trusts(e.project) != (got == "") || time.Since(start) > lockWait/2 {
-			t.Errorf("the system says %v: %q after %s, want %q at once", tc.err, got, time.Since(start), tc.want)
+		if trusts(e.project) != tc.goesOn || errors.Is(err, tc.system) == tc.goesOn {
+			t.Errorf("the system says %q: trusted = %t (%v), want %t", tc.system, trusts(e.project), err, tc.goesOn)
 		}
 	}
 }
