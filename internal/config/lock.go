@@ -28,7 +28,7 @@ var (
 // system without locks, such as some network drives, commands take no turns and
 // each one goes on.
 func lockFile(path string) (unlock func(), err error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G703: the folder of the CLI's own state.json, ~/.tallyfy
 		return nil, err
 	}
 	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: a file next to the CLI's own state.json
