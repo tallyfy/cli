@@ -49,10 +49,10 @@ func (r *runner) Fire(event string, hs []config.Hook, payload Payload) ([]string
 		return append(warnings, fmt.Sprintf("hooks: marshal %s payload: %v", event, err)), nil
 	}
 	for _, h := range hs {
-		// A committed .tallyfy/settings.json from a cloned repo must never
-		// execute code before `tallyfy trust` (spec §6.7 security rule).
-		if h.Scope == config.ScopeProject && !r.opts.WorkspaceTrusted {
-			warnings = append(warnings, "skipping project-scope hook (workspace not trusted; run `tallyfy trust`)")
+		// Hooks from the project folder may have arrived with a cloned
+		// repository, so they wait for `tallyfy trust` (spec §6.7).
+		if h.Scope.FromWorkspace() && !r.opts.WorkspaceTrusted {
+			warnings = append(warnings, fmt.Sprintf("skipping %s-scope hook (workspace not trusted; run `tallyfy trust`)", h.Scope))
 			continue
 		}
 		if r.opts.MatchToken != nil {

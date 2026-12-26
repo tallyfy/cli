@@ -16,8 +16,12 @@ var (
 	managedDirs = defaultManagedDirs
 )
 
+// systemDir holds the managed settings on Linux and macOS. It is a variable
+// because the tests in test/e2e build a binary with another folder.
+var systemDir = "/etc/tallyfy"
+
 // defaultManagedDirs returns the OS system paths searched for managed
-// settings: /etc/tallyfy (Linux/macOS) or %ProgramData%\Tallyfy (Windows).
+// settings: systemDir (Linux/macOS) or %ProgramData%\Tallyfy (Windows).
 func defaultManagedDirs() []string {
 	if runtime.GOOS == "windows" {
 		pd := os.Getenv("ProgramData")
@@ -26,7 +30,7 @@ func defaultManagedDirs() []string {
 		}
 		return []string{filepath.Join(pd, "Tallyfy")}
 	}
-	return []string{"/etc/tallyfy"}
+	return []string{systemDir}
 }
 
 // userSettingsPath returns ~/.tallyfy/settings.json, or "" when the home
@@ -39,17 +43,34 @@ func userSettingsPath() string {
 	return filepath.Join(home, ".tallyfy", "settings.json")
 }
 
+// sameDir reports whether two paths lead to the same directory now, however
+// each one is spelled: through a symbolic link, or in another case on a file
+// system that ignores case. A path that does not exist is compared by its text.
+func sameDir(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return os.SameFile(fa, fb)
+}
+
+// InHomeDir reports whether the working folder is the user's home folder. Its
+// .tallyfy folder holds the user's own files.
+func InHomeDir() bool {
+	home, homeErr := userHomeDir()
+	cwd, cwdErr := workingDir()
+	return homeErr == nil && cwdErr == nil && sameDir(cwd, home)
+}
+
 // discoverProjectDir walks up from cwd looking for the nearest directory that
 // contains a .tallyfy directory and returns it as the project dir. The walk
-// stops (exclusive) at $HOME — ~/.tallyfy is the user scope, never a project —
-// and at the filesystem root.
+// stops (exclusive) at $HOME, because ~/.tallyfy is the user scope and never a
+// project, and at the filesystem root.
 func discoverProjectDir(cwd, home string) string {
 	dir := filepath.Clean(cwd)
-	if home != "" {
-		home = filepath.Clean(home)
-	}
 	for {
-		if home != "" && dir == home {
+		if home != "" && sameDir(dir, home) {
 			return ""
 		}
 		parent := filepath.Dir(dir)

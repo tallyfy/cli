@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,7 @@ import (
 var Stdout io.Writer = os.Stdout
 
 // Stderr is the writer commands log diagnostics to. Indirected for tests.
-var Stderr io.Writer = os.Stderr
+var Stderr = output.Screen(os.Stderr)
 
 // RenderList renders a collection in the context's output mode. columns and
 // rows drive table/csv output, and items drive json/ndjson output. An item that
@@ -39,7 +40,7 @@ func (c *Context) RenderItem(columns []string, row []string, item any) error {
 			}
 			fmt.Fprintf(&b, "%s\t%s\n", col, val)
 		}
-		_, err := io.WriteString(Stdout, b.String())
+		_, err := io.WriteString(output.Screen(Stdout), b.String())
 		return err
 	}
 	return output.Render(Stdout, c.OutputMode, output.Table{
@@ -54,7 +55,7 @@ func (c *Context) Printf(format string, a ...any) {
 	if c.Quiet {
 		return
 	}
-	_, _ = fmt.Fprintf(Stdout, format, a...)
+	_, _ = fmt.Fprintf(output.Screen(Stdout), format, a...)
 }
 
 // Infof writes a status line to stderr unless --quiet (keeps stdout clean for
@@ -66,10 +67,16 @@ func (c *Context) Infof(format string, a ...any) {
 	_, _ = fmt.Fprintf(Stderr, format, a...)
 }
 
-// DryRunf prints an intended-but-not-executed API action to stdout, prefixed
-// so scripts can detect dry-run output.
+// warnf prints a warning that can hold text from a file. It stays on one line.
+func (c *Context) warnf(format string, a ...any) {
+	c.Infof("warning: %s\n", output.Printable(fmt.Sprintf(format, a...)))
+}
+
+// DryRunf prints an intended-but-not-executed API action to stdout as one line,
+// prefixed so scripts can detect dry-run output.
 func (c *Context) DryRunf(format string, a ...any) {
-	_, _ = fmt.Fprintf(Stdout, "[dry-run] "+format+"\n", a...)
+	action := strings.ReplaceAll(fmt.Sprintf(format, a...), "\n", `\n`)
+	_, _ = fmt.Fprintf(output.Screen(Stdout), "[dry-run] %s\n", action)
 }
 
 // readInput reads a JSON/CSV payload from a file path, or from stdin when the
@@ -79,6 +86,22 @@ func readInput(fileArg string) ([]byte, error) {
 		return io.ReadAll(os.Stdin)
 	}
 	return os.ReadFile(fileArg) //nolint:gosec // user-provided input path is intentional
+}
+
+// fileError returns err with a printable text, for an error that can hold a path
+// or text from a file.
+func fileError(err error) error { return errors.New(output.Printable(err.Error())) }
+
+// fileRow returns the cells of a row that holds a path or text from a file. A
+// table is for the screen, so there each cell is printable. CSV keeps the text as
+// it is.
+func (c *Context) fileRow(cells ...string) []string {
+	if c.OutputMode == output.ModeTable {
+		for i, cell := range cells {
+			cells[i] = output.Printable(cell)
+		}
+	}
+	return cells
 }
 
 // deref returns the pointed-to string or "" for a nil pointer (table cells).

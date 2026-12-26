@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,11 +24,13 @@ type EffectiveEntry struct {
 	Value string
 	Scope Scope
 	File  string
+	Held  bool // the value waits for `tallyfy trust` and is not in use
 }
 
 // Get returns the resolved value for a dotted settings key. List values
 // render as JSON arrays; booleans as "true"/"false". The second return is
-// false for unknown keys.
+// false for unknown keys. A variable under "env." is known when a settings file
+// sets it, also when it waits for trust and has no value yet.
 func Get(r *Resolved, key string) (string, bool) {
 	switch key {
 	case "org":
@@ -81,7 +84,8 @@ func Get(r *Resolved, key string) (string, bool) {
 	}
 	if name, ok := strings.CutPrefix(key, "env."); ok && name != "" {
 		v, present := r.Env[name]
-		return v, present
+		_, waits := r.HeldValue(key)
+		return v, present || waits
 	}
 	return "", false
 }
@@ -109,15 +113,33 @@ func renderJSON(v any) string {
 	return string(b)
 }
 
+// MCPServerOffBy returns the setting that turns the MCP server off, or "" when
+// none does. Names have to match exactly.
+func (r *Resolved) MCPServerOffBy(name string) string {
+	switch {
+	case slices.Contains(r.DeniedMcpServers, name):
+		return "deniedMcpServers"
+	case len(r.AllowedMcpServers) > 0 && !slices.Contains(r.AllowedMcpServers, name):
+		return "allowedMcpServers"
+	case slices.Contains(r.MCPDisabledServers, name):
+		return "mcp.disabledServers"
+	}
+	return ""
+}
+
 // ListEffective returns the ordered (key, value, scope) rows for
 // `tallyfy config list --show-sources`: one row per resolved scalar key (its
 // winning scope) and one row per merged list element (its contributing
-// scope), sorted by key.
+// scope), sorted by key. A value that waits for trust has a row of its own.
 func ListEffective(r *Resolved) []EffectiveEntry {
-	out := make([]EffectiveEntry, 0, len(r.Sources))
+	out := make([]EffectiveEntry, 0, len(r.Sources)+len(r.Held))
 	for _, si := range r.Sources {
-		out = append(out, EffectiveEntry(si))
+		out = append(out, EffectiveEntry{Key: si.Key, Value: si.Value, Scope: si.Scope, File: si.File})
 	}
+	for _, si := range r.Held {
+		out = append(out, EffectiveEntry{Key: si.Key, Value: si.Value, Scope: si.Scope, File: si.File, Held: true})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 
@@ -319,7 +341,8 @@ func writeSettingsWithBackup(path string, m map[string]any) error {
 // rotateBackups removes all but the maxBackups newest <path>.bak.<unix-ts>
 // files. Files whose suffix is not a unix timestamp are left alone.
 func rotateBackups(path string) error {
-	matches, err := filepath.Glob(path + ".bak.*")
+	dir, prefix := filepath.Dir(path), filepath.Base(path)+".bak."
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -328,13 +351,13 @@ func rotateBackups(path string) error {
 		ts   int64
 	}
 	var backups []backup
-	for _, name := range matches {
-		suffix := strings.TrimPrefix(name, path+".bak.")
+	for _, f := range files {
+		suffix, ok := strings.CutPrefix(f.Name(), prefix)
 		ts, err := strconv.ParseInt(suffix, 10, 64)
-		if err != nil {
+		if !ok || err != nil {
 			continue // not one of ours; never delete what we don't understand
 		}
-		backups = append(backups, backup{name: name, ts: ts})
+		backups = append(backups, backup{name: filepath.Join(dir, f.Name()), ts: ts})
 	}
 	sort.Slice(backups, func(i, j int) bool { return backups[i].ts > backups[j].ts })
 	for _, old := range backups[min(maxBackups, len(backups)):] {

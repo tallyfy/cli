@@ -2,6 +2,7 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,38 @@ func TestRenderTableGolden(t *testing.T) {
 	want := "ID  NAME\n1   alpha\n22  b\n"
 	if buf.String() != want {
 		t.Errorf("table output:\n%q\nwant:\n%q", buf.String(), want)
+	}
+}
+
+// The screen shows a control character as an escape, whoever wrote it. A line
+// break and a tab stay, and so does each letter, accent and emoji. A line break of
+// Windows is a line break too.
+func TestScreenEscapesControlCharacters(t *testing.T) {
+	const text = "a\x1b[2Kb\r\u0085\u009b\x7f\x00\tc\u00e9 \u200d\U0001f600\r\n"
+	const want = `a\x1b[2Kb\r\u0085\u009b\x7f\x00` + "\tc\u00e9 \u200d\U0001f600\n"
+	var buf bytes.Buffer
+	if n, err := Screen(&buf).Write([]byte(text)); err != nil || n != len(text) || buf.String() != want {
+		t.Errorf("wrote %d of %d bytes (%v): %q, want %q", n, len(text), err, buf.String(), want)
+	}
+
+	for mode, want := range map[Mode]string{ModeTable: "A\n" + `x\x1b[2K` + "\n", ModeCSV: "a\nx\x1b[2K\n"} {
+		buf.Reset()
+		if err := Render(&buf, mode, Fields([]string{"a"}, [][]string{{"x\x1b[2K"}}, nil)); err != nil || buf.String() != want {
+			t.Errorf("%s: %q (%v), want %q", mode, buf.String(), err, want)
+		}
+	}
+}
+
+// In JSON each control character is an escape of JSON, and the text stays the same.
+func TestJSONEscapesControlCharacters(t *testing.T) {
+	const text, want = "a\x1b\x7f\u0085\u009b\u00e9", `"a\u001b\u007f\u0085\u009b` + "\u00e9\"\n"
+	for _, mode := range []Mode{ModeJSON, ModeNDJSON} {
+		var buf bytes.Buffer
+		err := Render(&buf, mode, Table{JSONItems: []any{text}})
+		var got string
+		if err != nil || buf.String() != want || json.Unmarshal(buf.Bytes(), &got) != nil || got != text {
+			t.Errorf("%s: %q (%v), want %q", mode, buf.String(), err, want)
+		}
 	}
 }
 

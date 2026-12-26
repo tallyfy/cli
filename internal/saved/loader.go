@@ -23,23 +23,36 @@ var UserHomeDir = os.UserHomeDir
 var LastWarnings []string
 
 // LoadAll reads saved commands from ~/.tallyfy/commands/*.yaml (Source
-// "user") and then <projectDir>/.tallyfy/commands/*.yaml (Source "project").
-// A project command replaces a user command with the same effective name
-// (explicit `name:` field, or the filename without .yaml when omitted).
+// "user") and <projectDir>/.tallyfy/commands/*.yaml (Source "project"). When
+// both define the same effective name (explicit `name:` field, or the filename
+// without .yaml when omitted), the project's command replaces the user's in a
+// trusted workspace, and the user's replaces the project's in any other.
 // Missing directories are fine. Invalid files are skipped with a note in
 // LastWarnings; an error is returned only when files existed but nothing
 // could be loaded.
-func LoadAll(projectDir string) ([]Command, error) {
+func LoadAll(projectDir string, trusted bool) ([]Command, error) {
 	LastWarnings = nil
 	byName := map[string]Command{}
 
-	if home, err := UserHomeDir(); err == nil && home != "" {
-		loadDir(filepath.Join(home, ".tallyfy", "commands"), "user", byName)
-	} else if err != nil {
-		LastWarnings = append(LastWarnings, "cannot resolve home directory: "+err.Error())
+	loadUser := func() {
+		if home, err := UserHomeDir(); err == nil && home != "" {
+			loadDir(filepath.Join(home, ".tallyfy", "commands"), "user", byName)
+		} else if err != nil {
+			LastWarnings = append(LastWarnings, "cannot resolve home directory: "+err.Error())
+		}
 	}
-	if projectDir != "" {
-		loadDir(filepath.Join(projectDir, ".tallyfy", "commands"), "project", byName)
+	loadProject := func() {
+		if projectDir != "" {
+			loadDir(filepath.Join(projectDir, ".tallyfy", "commands"), "project", byName)
+		}
+	}
+	// The source loaded last wins.
+	if trusted {
+		loadUser()
+		loadProject()
+	} else {
+		loadProject()
+		loadUser()
 	}
 
 	out := make([]Command, 0, len(byName))
@@ -57,12 +70,15 @@ func LoadAll(projectDir string) ([]Command, error) {
 // loadDir loads every *.yaml in dir into byName, stamping Source and Path.
 // Entries from a later-loaded source replace same-named earlier ones.
 func loadDir(dir, source string, byName map[string]Command) {
-	matches, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	files, err := os.ReadDir(dir) // in the order of their names
 	if err != nil {
-		return // ErrBadPattern cannot happen with a literal suffix
+		return // most folders have no saved commands
 	}
-	sort.Strings(matches)
-	for _, path := range matches {
+	for _, f := range files {
+		if filepath.Ext(f.Name()) != ".yaml" {
+			continue
+		}
+		path := filepath.Join(dir, f.Name())
 		data, err := os.ReadFile(path) //nolint:gosec // G304: reads the user's own saved-command *.yaml files from resolved config dirs
 		if err != nil {
 			LastWarnings = append(LastWarnings, fmt.Sprintf("%s: %v", path, err))
@@ -70,7 +86,8 @@ func loadDir(dir, source string, byName map[string]Command) {
 		}
 		var c Command
 		if err := yaml.Unmarshal(data, &c); err != nil {
-			LastWarnings = append(LastWarnings, fmt.Sprintf("%s: invalid YAML: %v", path, err))
+			// The YAML package puts each problem on a line of its own.
+			LastWarnings = append(LastWarnings, fmt.Sprintf("%s: invalid YAML: %s", path, strings.ReplaceAll(err.Error(), "\n", " ")))
 			continue
 		}
 		if strings.TrimSpace(c.Name) == "" {
@@ -82,8 +99,12 @@ func loadDir(dir, source string, byName map[string]Command) {
 		}
 		c.Source = source
 		c.Path = path
-		if prev, ok := byName[c.Name]; ok && prev.Source == source {
-			LastWarnings = append(LastWarnings, fmt.Sprintf("duplicate saved command %q: %s overrides %s", c.Name, path, prev.Path))
+		if prev, ok := byName[c.Name]; ok {
+			c.Hides = &prev
+			if prev.Source == source {
+				c.Hides = prev.Hides
+				LastWarnings = append(LastWarnings, fmt.Sprintf("duplicate saved command %q: %s overrides %s", c.Name, path, prev.Path))
+			}
 		}
 		byName[c.Name] = c
 	}
@@ -125,8 +146,8 @@ func Expand(c Command, params map[string]string) ([]string, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("saved command %q: missing required parameter(s): %s (pass --%s <value>)",
-			c.Name, strings.Join(missing, ", "), strings.Join(missing, " <value> --"))
+		return nil, fmt.Errorf("saved command %q: missing required parameter(s): %s (pass --param %s=<value>)",
+			c.Name, strings.Join(missing, ", "), strings.Join(missing, "=<value> --param "))
 	}
 
 	var unknown []string

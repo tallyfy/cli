@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/hooks"
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -404,7 +405,7 @@ org was deleted.`,
 				ctx.DryRunf("then %d milestone(s) (POST /organizations/%s/stages) and %d step(s) in order (POST /organizations/%s/checklists/{new id}/steps)",
 					len(plan.milestones), org, len(plan.steps), org)
 				if c := plan.checks(org); c.needed() {
-					ctx.DryRunf("first check the %s against org %s (%s), and leave off what org %s would refuse", c.describe(), org, plan.sourceDescription(), org)
+					ctx.DryRunf("first check the %s against org %s (%s), and leave off what org %s would refuse", c.describe(), org, output.Printable(plan.sourceDescription()), org)
 				}
 				if len(plan.stripped) == 0 {
 					ctx.Printf("stripped system fields: (none present)\n")

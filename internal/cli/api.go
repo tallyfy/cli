@@ -31,6 +31,10 @@ the body and map to the usual exit codes (5 not-found, 7 validation, ...).`,
 				if err != nil {
 					return err
 				}
+				// Permission rules can name an org, so they need the right one too.
+				if err := ctx.StopIfOrgHeld(); err != nil {
+					return err
+				}
 				method := strings.ToUpper(args[0])
 				path := strings.TrimPrefix(args[1], "/")
 

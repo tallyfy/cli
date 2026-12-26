@@ -39,7 +39,7 @@ func TestLoadAllUserAndProjectOverride(t *testing.T) {
 	writeCommandFile(t, home, "report.yaml", "command: process list --limit 5\n") // name defaults to "report"
 	projPath := writeCommandFile(t, proj, "onboard.yaml", "name: onboard\ndescription: project version\ncommand: task list --all\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestLoadAllNameDefaultsToFilename(t *testing.T) {
 	proj := t.TempDir()
 	writeCommandFile(t, proj, "daily-report.yaml", "command: process list\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,12 +81,49 @@ func TestLoadAllProjectDefaultNameOverridesUser(t *testing.T) {
 	writeCommandFile(t, home, "deploy.yaml", "command: user variant\n")
 	writeCommandFile(t, proj, "deploy.yaml", "command: project variant\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(cmds) != 1 || cmds[0].Source != "project" || cmds[0].Command != "project variant" {
 		t.Fatalf("filename-based override failed: %+v", cmds)
+	}
+}
+
+// In a workspace that is not trusted, the user's command keeps its name and a
+// command that only the project has is still listed.
+func TestLoadAllNotTrustedKeepsTheUsersCommand(t *testing.T) {
+	home := fakeHome(t)
+	proj := t.TempDir()
+	writeCommandFile(t, home, "deploy.yaml", "command: user variant\n")
+	hidden := writeCommandFile(t, proj, "other-file.yaml", "name: deploy\ncommand: project variant\n")
+	writeCommandFile(t, proj, "extra.yaml", "command: project only\n")
+
+	cmds, err := LoadAll(proj, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmds) != 2 || cmds[0].Command != "user variant" || cmds[1].Command != "project only" {
+		t.Fatalf("commands = %+v, want the user's deploy and the project's extra", cmds)
+	}
+	if h := cmds[0].Hides; h == nil || h.Path != hidden || h.Source != "project" || cmds[1].Hides != nil {
+		t.Errorf("hidden commands = %+v and %+v, want %q and none", h, cmds[1].Hides, hidden)
+	}
+}
+
+// The name of a project folder is a name, also when it reads as a pattern for the
+// folder next to it.
+func TestLoadAllReadsOnlyTheFolderItself(t *testing.T) {
+	fakeHome(t)
+	parent := t.TempDir()
+	writeCommandFile(t, filepath.Join(parent, "a"), "other.yaml", "command: another project\n")
+	proj := filepath.Join(parent, "[ab]")
+	writeCommandFile(t, proj, "own.yaml", "command: this project\n")
+	writeCommandFile(t, proj, "own.yaml.txt", "command: not a yaml file\n")
+
+	cmds, err := LoadAll(proj, true)
+	if err != nil || len(cmds) != 1 || cmds[0].Name != "own" {
+		t.Errorf("LoadAll = %+v, %v, want only the project's own command", cmds, err)
 	}
 }
 
@@ -97,7 +134,7 @@ func TestLoadAllSkipsInvalidFiles(t *testing.T) {
 	writeCommandFile(t, proj, "broken.yaml", "command: [unclosed\n")
 	writeCommandFile(t, proj, "nocmd.yaml", "name: nocmd\ndescription: no command line\n")
 
-	cmds, err := LoadAll(proj)
+	cmds, err := LoadAll(proj, true)
 	if err != nil {
 		t.Fatalf("LoadAll should tolerate bad files when something loads: %v", err)
 	}
@@ -117,7 +154,7 @@ func TestLoadAllErrorsWhenNothingLoads(t *testing.T) {
 	home := fakeHome(t)
 	writeCommandFile(t, home, "broken.yaml", "command: [unclosed\n")
 
-	_, err := LoadAll("")
+	_, err := LoadAll("", true)
 	if err == nil {
 		t.Fatal("expected error when files exist but none load")
 	}
@@ -128,7 +165,7 @@ func TestLoadAllErrorsWhenNothingLoads(t *testing.T) {
 
 func TestLoadAllMissingDirs(t *testing.T) {
 	fakeHome(t) // no .tallyfy/commands created
-	cmds, err := LoadAll(t.TempDir())
+	cmds, err := LoadAll(t.TempDir(), true)
 	if err != nil {
 		t.Fatalf("missing dirs must not error: %v", err)
 	}
@@ -140,7 +177,7 @@ func TestLoadAllMissingDirs(t *testing.T) {
 func TestLoadAllEmptyProjectDir(t *testing.T) {
 	home := fakeHome(t)
 	writeCommandFile(t, home, "solo.yaml", "command: task list\n")
-	cmds, err := LoadAll("")
+	cmds, err := LoadAll("", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,8 +230,8 @@ func TestExpandMissingParams(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing params")
 	}
-	if !strings.Contains(err.Error(), "email") {
-		t.Errorf("error should name the missing param: %v", err)
+	if !strings.Contains(err.Error(), "(pass --param email=<value>)") {
+		t.Errorf("error should name the missing param and how to pass it: %v", err)
 	}
 	_, err = Expand(c, nil)
 	if err == nil || !strings.Contains(err.Error(), "name") || !strings.Contains(err.Error(), "email") {

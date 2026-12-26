@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/internal/saved"
 )
 
@@ -20,26 +22,34 @@ func init() {
   tallyfy run onboard --param name="Jo Lee" --param manager=jo@example.com
 
 Each saved command names a tallyfy subcommand line with {{param}} placeholders;
---param values fill them in before the command runs in-process.`,
+--param values fill them in before the command runs in-process.
+
+A command saved in the project runs only after ` + "`tallyfy trust`" + `. When the
+project and your own ~/.tallyfy/commands both have a command of that name, the
+project's one runs in a trusted project, and your own runs in any other. The
+list then shows both, so that you can read the project's one before you trust it.`,
 			Args: cobra.ArbitraryArgs,
 			// DisableFlagParsing keeps --param and target flags out of this
 			// command's own flag set; we parse --param manually and hand the rest
 			// to the resolved command line.
 			DisableFlagParsing: true,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				ctx, err := NewContext(cmd, false)
-				if err != nil {
-					return err
-				}
-				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir)
-				if err != nil {
-					return err
-				}
-
 				name, params, passthrough, err := parseRunArgs(args)
 				if err != nil {
 					return err
 				}
+				// The saved command loads the settings again, with its own flags. It
+				// prints the warnings that hold for them, so this load prints none.
+				ctx, err := newContext(cmd, false, name == "")
+				if err != nil {
+					return err
+				}
+				trusted := ctx.Cfg.Trusted
+				cmds, err := saved.LoadAll(ctx.Cfg.ProjectDir, trusted)
+				if err != nil {
+					return fileError(err)
+				}
+
 				if name == "" {
 					return renderSavedList(ctx, cmds)
 				}
@@ -48,9 +58,15 @@ Each saved command names a tallyfy subcommand line with {{param}} placeholders;
 				if !ok {
 					return &UsageError{Msg: "no saved command named " + name + " (run `tallyfy run` to list)"}
 				}
+				if !trusted && sc.Hides != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s skipped: this workspace is not trusted, so your own %s runs; %s\n", output.Printable(sc.Hides.Path), name, ctx.Cfg.NextStep())
+				}
+				if !trusted && sc.Source == "project" {
+					return &UsageError{Msg: "saved command " + name + " comes from a workspace that is not trusted; " + ctx.Cfg.NextStep()}
+				}
 				expanded, err := saved.Expand(*sc, params)
 				if err != nil {
-					return &UsageError{Msg: err.Error()}
+					return &UsageError{Msg: output.Printable(err.Error())}
 				}
 				expanded = append(expanded, passthrough...)
 
@@ -107,12 +123,18 @@ func parseRunArgs(args []string) (name string, params map[string]string, passthr
 }
 
 func renderSavedList(ctx *Context, cmds []saved.Command) error {
-	cols := []string{"NAME", "DESCRIPTION", "PARAMS", "SOURCE"}
+	cols := []string{"NAME", "DESCRIPTION", "PARAMS", "SOURCE", "COMMAND"}
 	rows := make([][]string, 0, len(cmds))
 	items := make([]any, 0, len(cmds))
-	for _, c := range cmds {
-		rows = append(rows, []string{c.Name, truncate(c.Description, 50), strings.Join(c.Params, ","), c.Source})
+	add := func(c saved.Command) {
+		rows = append(rows, ctx.fileRow(c.Name, truncate(c.Description, 50), strings.Join(c.Params, ","), c.Source, c.Command))
 		items = append(items, c)
+	}
+	for _, c := range cmds {
+		add(c)
+		if c.Hides != nil && c.Hides.Source == "project" {
+			add(*c.Hides) // it runs once the project is trusted
+		}
 	}
 	if len(cmds) == 0 {
 		ctx.Infof("no saved commands found (add YAML files under .tallyfy/commands/)\n")

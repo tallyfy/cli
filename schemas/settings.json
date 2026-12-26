@@ -2,31 +2,31 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cli.tallyfy.com/schemas/settings.json",
   "title": "Tallyfy CLI settings",
-  "description": "Configuration for the tallyfy CLI. Place at ~/.tallyfy/settings.json (user), .tallyfy/settings.json (project, committed), or .tallyfy/settings.local.json (project, personal). Scalar keys override by scope precedence; list keys (permissions, hooks, MCP servers) merge across scopes.",
+  "description": "Configuration for the tallyfy CLI. Place at ~/.tallyfy/settings.json (user), .tallyfy/settings.json (project, committed), or .tallyfy/settings.local.json (project, personal). Until `tallyfy trust`, only these keys apply from the two project files: permissions.deny, permissions.ask, a permissions.defaultMode at least as strict as yours, mcp.disabledServers, and telemetry.enabled and update.autoUpdate when false. Scalar keys override by scope precedence; list keys (permissions, hooks, MCP servers) merge across scopes.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
     "org": {
       "type": "string",
-      "description": "Default organization ID. Override per command with --org."
+      "description": "Default organization ID. An empty value counts as not set. Override per command with --org. In a project or local file it applies only after `tallyfy trust`. Until then, a command that acts in an organization stops when yours is another one."
     },
     "baseUrl": {
       "type": "string",
       "format": "uri",
-      "description": "API base URL. Defaults to https://api.tallyfy.com.",
+      "description": "API base URL. Defaults to https://api.tallyfy.com. In a project or local file it applies only after `tallyfy trust`. Until then, a command that sends requests to the API stops when yours is another one, except `tallyfy doctor`, which checks yours. `tallyfy update` does not use it.",
       "default": "https://api.tallyfy.com"
     },
     "output": {
       "type": "string",
       "enum": ["table", "json", "csv", "ndjson"],
-      "description": "Default output format.",
+      "description": "Default output format. In a project or local file it applies only after `tallyfy trust`.",
       "default": "table"
     },
     "permissions": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins.",
+      "description": "Command permission rules. allow/ask/deny merge across scopes; deny always wins. Until `tallyfy trust`, a project or local file can only tighten the rules: allow rules and a defaultMode less strict than yours wait, and so do ask rules when the default mode is deny.",
       "properties": {
         "defaultMode": {
           "type": "string",
@@ -51,23 +51,27 @@
         },
         "allowManagedRulesOnly": {
           "type": "boolean",
-          "description": "Managed scope only: ignore all non-managed allow rules (lockdown)."
+          "description": "Managed scope only: ignore all non-managed allow rules (lockdown). Never applies from another file, trusted or not."
         }
       }
     },
     "mcp": {
       "type": "object",
       "additionalProperties": false,
-      "description": "MCP server enablement. enabledServers/disabledServers merge across scopes.",
+      "description": "MCP server enablement. enabledServers/disabledServers merge across scopes. In a project or local file only disabledServers applies before `tallyfy trust`.",
       "properties": {
-        "enableAllProjectServers": { "type": "boolean" },
-        "enabledServers": { "type": "array", "items": { "type": "string" } },
-        "disabledServers": { "type": "array", "items": { "type": "string" } }
+        "enableAllProjectServers": { "type": "boolean", "description": "Not in use in this version." },
+        "enabledServers": { "type": "array", "items": { "type": "string" }, "description": "Not in use in this version." },
+        "disabledServers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Names of MCP servers that are off. `tallyfy mcp list` marks them, and `tallyfy mcp snippet` refuses them."
+        }
       }
     },
     "hooks": {
       "type": "object",
-      "description": "Lifecycle hooks keyed by event name (PreLaunch, PostComplete, PreDelete, and so on). Hooks merge across scopes and run only from trusted scopes.",
+      "description": "Lifecycle hooks keyed by event name (PreLaunch, PostComplete, PreDelete, and so on). Hooks merge across scopes. Hooks from a project or local file run only after `tallyfy trust`. Until then they are skipped with a warning, and the command carries on.",
       "additionalProperties": {
         "type": "array",
         "items": {
@@ -83,8 +87,8 @@
               "enum": ["exec", "http"],
               "default": "exec"
             },
-            "command": { "type": "string", "description": "Exec hooks: the command to run." },
-            "url": { "type": "string", "description": "HTTP hooks: the endpoint to POST to (must pass the host allowlist)." }
+            "command": { "type": "string", "description": "Exec hooks: the command to run. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path." },
+            "url": { "type": "string", "description": "HTTP hooks: the endpoint to POST to. HTTP hooks do not run in this version." }
           }
         }
       }
@@ -92,7 +96,7 @@
     "env": {
       "type": "object",
       "additionalProperties": { "type": "string" },
-      "description": "Environment variables injected into hook and helper subprocesses."
+      "description": "Environment variables injected into hook and helper subprocesses. In a project or local file they apply only after `tallyfy trust`."
     },
     "auth": {
       "type": "object",
@@ -101,11 +105,12 @@
         "loginMethod": {
           "type": "string",
           "enum": ["token", "oauth"],
+          "description": "Sign-in method. Only token is in use in this version. In a project or local file it applies only after `tallyfy trust`.",
           "default": "token"
         },
         "apiKeyHelper": {
           "type": "string",
-          "description": "Path to a script that prints a token on stdout. Honored only from user, local, and managed scopes (or a trusted project)."
+          "description": "Shell command line that prints a token on stdout. Ignored in --settings. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one, or your own helper is the same command line. `tallyfy doctor` does not stop. Where another command would, it shows the credential as `fail` and does not check your own sign-in."
         },
         "forceOrg": {
           "type": "string",
@@ -116,7 +121,7 @@
     "telemetry": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS.",
+      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS. Before `tallyfy trust`, a project or local file can only turn it off.",
       "properties": {
         "enabled": { "type": "boolean", "default": false },
         "endpoint": { "type": "string", "format": "uri" }
@@ -126,27 +131,36 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "channel": { "type": "string", "enum": ["stable", "latest"], "default": "stable" },
-        "autoUpdate": { "type": "boolean", "default": true }
+        "channel": {
+          "type": "string",
+          "enum": ["stable", "latest"],
+          "description": "Releases that `tallyfy update` installs. In a project or local file it applies only after `tallyfy trust`.",
+          "default": "stable"
+        },
+        "autoUpdate": {
+          "type": "boolean",
+          "description": "Look for a newer release once a day, and say so when there is one. Before `tallyfy trust`, a project or local file can only turn it off.",
+          "default": true
+        }
       }
     },
     "requiredMinimumVersion": {
       "type": "string",
-      "description": "Managed scope only: refuse to run below this version."
+      "description": "Managed scope only: the CLI refuses to run below this version. Only `tallyfy update`, `version`, `help` and `completion` still run."
     },
     "requiredMaximumVersion": {
       "type": "string",
-      "description": "Managed scope only: refuse to run above this version."
+      "description": "Managed scope only: the CLI refuses to run above this version. Only `tallyfy update`, `version`, `help` and `completion` still run, and `tallyfy update` installs no release above it."
     },
     "allowedMcpServers": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Managed scope only: restrict which MCP servers may be wired in."
+      "description": "Managed scope only: names of the only MCP servers that are on. `tallyfy mcp list` marks every other one as off, and `tallyfy mcp snippet` refuses it. An empty list turns nothing off."
     },
     "deniedMcpServers": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Managed scope only: MCP servers that may never be wired in."
+      "description": "Managed scope only: names of MCP servers that are off, also when allowedMcpServers has them. `tallyfy mcp list` marks them, and `tallyfy mcp snippet` refuses them."
     }
   }
 }

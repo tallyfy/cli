@@ -5,11 +5,13 @@
 // Exit 0 = proceed. Non-zero on a Pre* event = block the command (CLI exit 8),
 // surfacing the hook's stderr. Post*/SessionStart/ConfigChange/Error hooks are
 // advisory: non-zero logs a warning. HTTP hooks POST the same JSON; a non-2xx
-// blocks Pre* events. HTTP hook URLs must pass the allowlist.
+// blocks Pre* events. HTTP hook URLs must pass Options.AllowedHTTPHosts. No
+// setting fills that list, so HTTP hooks do not run in this version.
 //
-// Security: hooks execute only from trusted scopes (user/local/managed) unless
-// the workspace has been explicitly trusted via `tallyfy trust` - a committed
-// .tallyfy/settings.json from a cloned repo must never execute code.
+// Security: hooks from user and managed settings and from --settings always
+// run. Hooks from a project's .tallyfy/settings.json and settings.local.json
+// run only after the workspace is trusted via `tallyfy trust`, because both
+// files may have arrived with a cloned repository.
 //
 // THIS FILE IS THE FROZEN CONTRACT consumed by internal/cli.
 package hooks
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tallyfy/cli/internal/config"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 // Event names, mirroring spec §6.7.
@@ -70,10 +73,11 @@ type BlockError struct {
 }
 
 func (e *BlockError) Error() string {
+	msg := "blocked by hook " + output.Printable(e.HookDesc)
 	if e.Stderr != "" {
-		return "blocked by hook " + e.HookDesc + ": " + e.Stderr
+		msg += ": " + e.Stderr
 	}
-	return "blocked by hook " + e.HookDesc
+	return msg
 }
 
 // Options configures a Runner.
@@ -84,7 +88,7 @@ type Options struct {
 	// "*.suffix" patterns). Empty = HTTP hooks disabled with a warning.
 	AllowedHTTPHosts []string
 	// WorkspaceTrusted reports whether the current project dir was trusted
-	// via `tallyfy trust` (enables project-scope hooks).
+	// via `tallyfy trust` (enables project- and local-scope hooks).
 	WorkspaceTrusted bool
 	// Timeout per hook execution (default 30s).
 	Timeout time.Duration

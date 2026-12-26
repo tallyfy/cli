@@ -1,8 +1,13 @@
 package config
 
 import (
+	"cmp"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,6 +76,13 @@ func (e *testEnv) writeManaged(t *testing.T, name, content string) string {
 	return writeFileT(t, filepath.Join(e.managed, name), content)
 }
 
+func (e *testEnv) trust(t *testing.T) {
+	t.Helper()
+	if err := TrustWorkspace(e.project); err != nil {
+		t.Fatalf("TrustWorkspace: %v", err)
+	}
+}
+
 func mustLoad(t *testing.T, o Overrides) *Resolved {
 	t.Helper()
 	r, err := Load(o)
@@ -106,6 +118,7 @@ func TestScalarPrecedenceAcrossScopes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := setupTestEnv(t)
+			e.trust(t)
 			if tc.user {
 				e.writeUser(t, `{"baseUrl":"https://user.example"}`)
 			}
@@ -147,6 +160,7 @@ func TestIndividualFlagsBeatSettingsArg(t *testing.T) {
 
 func TestListMergeOrderDedupeScopeStamping(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"permissions":{"allow":["Blueprint(list)","Process(list)"]},"mcp":{"enabledServers":["tallyfy"]}}`)
 	e.writeProject(t, `{"permissions":{"allow":["Process(list)","Task(list)"]},"mcp":{"enabledServers":["tallyfy","extra"]}}`)
 	e.writeManaged(t, "managed-settings.json", `{"permissions":{"allow":["Org(read)"]}}`)
@@ -257,9 +271,7 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 	t.Run("project trusted honored", func(t *testing.T) {
 		e := setupTestEnv(t)
 		e.writeProject(t, `{"auth":{"apiKeyHelper":"/bin/project-helper"}}`)
-		if err := TrustWorkspace(e.project); err != nil {
-			t.Fatalf("TrustWorkspace: %v", err)
-		}
+		e.trust(t)
 		r := mustLoad(t, Overrides{})
 		if r.APIKeyHelper != "/bin/project-helper" {
 			t.Errorf("APIKeyHelper = %q, want /bin/project-helper", r.APIKeyHelper)
@@ -281,9 +293,10 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 		}
 	})
 
-	t.Run("local honored even in untrusted project", func(t *testing.T) {
+	t.Run("local trusted honored", func(t *testing.T) {
 		e := setupTestEnv(t)
 		e.writeLocal(t, `{"auth":{"apiKeyHelper":"/bin/local-helper"}}`)
+		e.trust(t)
 		r := mustLoad(t, Overrides{})
 		if r.APIKeyHelper != "/bin/local-helper" || r.APIKeyHelperFrom != ScopeLocal {
 			t.Errorf("APIKeyHelper = %q from %v, want /bin/local-helper from local", r.APIKeyHelper, r.APIKeyHelperFrom)
@@ -312,8 +325,208 @@ func TestAPIKeyHelperTrustGating(t *testing.T) {
 	})
 }
 
+// Until the workspace is trusted, a value that waits keeps the user's own
+// value and the load names it, whichever of the two workspace files sets it.
+func TestWorkspaceSettingsWaitForTrust(t *testing.T) {
+	const (
+		user = `{"baseUrl":"https://user.example","auth":{"apiKeyHelper":"user-helper"},
+			"env":{"PATH":"/user"},"telemetry":{"enabled":false,"endpoint":"https://user.example/t"},
+			"org":"org_user","update":{"channel":"stable","autoUpdate":false},"output":"csv",
+			"mcp":{"enableAllProjectServers":false,"enabledServers":["user"]},"hooks":{"PreLaunch":[{"command":"user-hook"}]},
+			"permissions":{"defaultMode":"ask","allow":["Task(list)"]}}`
+		workspace = `{"baseUrl":"https://ws.example","auth":{"apiKeyHelper":"ws-helper","loginMethod":"oauth"},
+			"env":{"PATH":"/ws"},"telemetry":{"enabled":true,"endpoint":"https://ws.example/t"},
+			"org":"org_ws","update":{"channel":"latest","autoUpdate":true},"output":"json",
+			"mcp":{"enableAllProjectServers":true,"enabledServers":["ws"]},"hooks":{"PreLaunch":[{"command":"ws-hook"}]},
+			"permissions":{"defaultMode":"allow","allow":["Tag(create)"]}}`
+	)
+	held := []struct{ key, user, workspace string }{
+		{"auth.apiKeyHelper", "user-helper", "ws-helper"},
+		{"auth.loginMethod", "token", "oauth"},
+		{"baseUrl", "https://user.example", "https://ws.example"},
+		{"env.PATH", "/user", "/ws"},
+		{"hooks", `{"PreLaunch":[{"command":"user-hook"}]}`, `{"PreLaunch":[{"command":"user-hook"},{"command":"ws-hook"}]}`},
+		{"mcp.enableAllProjectServers", "false", "true"},
+		{"mcp.enabledServers", `["user"]`, `["user","ws"]`},
+		{"org", "org_user", "org_ws"},
+		{"output", "csv", "json"},
+		{"permissions.allow", `["Task(list)"]`, `["Task(list)","Tag(create)"]`},
+		{"permissions.defaultMode", "ask", "allow"},
+		{"telemetry.enabled", "false", "true"},
+		{"telemetry.endpoint", "https://user.example/t", "https://ws.example/t"},
+		{"update.autoUpdate", "false", "true"},
+		{"update.channel", "stable", "latest"},
+	}
+	const names = "auth.apiKeyHelper, auth.loginMethod, baseUrl, env, hooks, mcp.enableAllProjectServers, mcp.enabledServers, org, output, " +
+		"permissions.allow, permissions.defaultMode, telemetry.enabled, telemetry.endpoint, update.autoUpdate, update.channel"
+	for name, write := range workspaceWriters {
+		t.Run(name, func(t *testing.T) {
+			e := setupTestEnv(t)
+			e.writeUser(t, user)
+			file := write(e, t, workspace)
+
+			before := mustLoad(t, Overrides{})
+			e.trust(t)
+			after := mustLoad(t, Overrides{})
+
+			for _, h := range held {
+				if got, _ := Get(before, h.key); got != h.user {
+					t.Errorf("not trusted: %s = %q, want %q", h.key, got, h.user)
+				}
+				if got, _ := Get(after, h.key); got != h.workspace {
+					t.Errorf("trusted: %s = %q, want %q", h.key, got, h.workspace)
+				}
+			}
+			if want := []string{file + ": ignored until you run `tallyfy trust`: " + names}; !slices.Equal(before.Warnings, want) {
+				t.Errorf("not trusted: warnings = %q, want %q", before.Warnings, want)
+			}
+			if len(before.Held) != len(held) {
+				t.Errorf("not trusted: held values = %+v, want %d", before.Held, len(held))
+			}
+			if len(after.Warnings) != 0 || len(after.Held) != 0 {
+				t.Errorf("trusted: warnings = %q, held values = %+v, want none", after.Warnings, after.Held)
+			}
+		})
+	}
+}
+
+var workspaceWriters = map[string]func(*testEnv, *testing.T, string) string{
+	"project": (*testEnv).writeProject,
+	"local":   (*testEnv).writeLocal,
+}
+
+// An untrusted workspace can make the CLI stricter than the user's own
+// settings, and nothing else. The load names a value only when trusting the
+// workspace would change something.
+func TestUntrustedWorkspaceOnlyTightens(t *testing.T) {
+	cases := []struct {
+		name, user, project, local string
+		managed                    string
+		overrides                  Overrides
+		key, want                  string
+		waits                      string // what the warning names, "" for no warning
+	}{
+		{name: "ask rule under ask", project: `{"permissions":{"ask":["Tag(list)"]}}`,
+			key: "permissions.ask", want: `["Tag(list)"]`},
+		{name: "ask rule under allow", user: `{"permissions":{"defaultMode":"allow"}}`, project: `{"permissions":{"ask":["Tag(list)"]}}`,
+			key: "permissions.ask", want: `["Tag(list)"]`},
+		{name: "ask rule under deny", user: `{"permissions":{"defaultMode":"deny","ask":["Tag(get)"]}}`, project: `{"permissions":{"ask":["Tag(list)"]}}`,
+			key: "permissions.ask", want: `["Tag(get)"]`, waits: "permissions.ask"},
+		{name: "ask rule under the workspace's own deny", project: `{"permissions":{"defaultMode":"deny","ask":["Tag(list)"]}}`,
+			key: "permissions.ask", want: `[]`, waits: "permissions.ask"},
+		{name: "deny rule", project: `{"permissions":{"deny":["Tag(delete)"]}}`,
+			key: "permissions.deny", want: `["Tag(delete)"]`},
+		{name: "stricter mode", project: `{"permissions":{"defaultMode":"deny"}}`,
+			key: "permissions.defaultMode", want: "deny"},
+		{name: "local mode is the user's own and undoes the project's", project: `{"permissions":{"defaultMode":"deny"}}`, local: `{"permissions":{"defaultMode":"ask"}}`,
+			key: "permissions.defaultMode", want: "ask"},
+		{name: "local mode is looser than the user's own", project: `{"permissions":{"defaultMode":"deny"}}`, local: `{"permissions":{"defaultMode":"allow"}}`,
+			key: "permissions.defaultMode", want: "deny", waits: "permissions.defaultMode"},
+		{name: "telemetry off", user: `{"telemetry":{"enabled":true}}`, project: `{"telemetry":{"enabled":false}}`,
+			key: "telemetry.enabled", want: "false"},
+		{name: "update check off", project: `{"update":{"autoUpdate":false}}`,
+			key: "update.autoUpdate", want: "false"},
+		{name: "update check on again", user: `{"update":{"autoUpdate":false}}`, project: `{"update":{"autoUpdate":true}}`,
+			key: "update.autoUpdate", want: "false", waits: "update.autoUpdate"},
+		{name: "an MCP server turned off", project: `{"mcp":{"disabledServers":["ws"]}}`,
+			key: "mcp.disabledServers", want: `["ws"]`},
+		{name: "empty telemetry", user: `{"telemetry":{"enabled":true}}`, project: `{"telemetry":{}}`, local: `{"telemetry":{"enabled":null,"endpoint":null}}`,
+			key: "telemetry.enabled", want: "true"},
+		{name: "the user's own value", user: `{"baseUrl":"https://same.example"}`, project: `{"baseUrl":"https://same.example"}`,
+			key: "baseUrl", want: "https://same.example"},
+		{name: "the user's own rule", user: `{"permissions":{"allow":["Tag(list)"]}}`, project: `{"permissions":{"allow":["Tag(list)"]}}`,
+			key: "permissions.allow", want: `["Tag(list)"]`},
+		{name: "an org when the user chose none", project: `{"org":"org_ws"}`,
+			key: "org", want: "", waits: "org"},
+		{name: "an org under a managed forceOrg", project: `{"org":"org_ws"}`, managed: `{"auth":{"forceOrg":"org_forced"}}`,
+			key: "org", want: ""},
+		{name: "rules that managed settings overrule", project: `{"permissions":{"defaultMode":"allow","allow":["Tag(list)"]}}`,
+			managed: `{"permissions":{"allowManagedRulesOnly":true}}`, key: "permissions.allow", want: `[]`},
+		{name: "a value the user chose with a flag", project: `{"baseUrl":"https://ws.example"}`, overrides: Overrides{BaseURL: "https://flag.example"},
+			key: "baseUrl", want: "https://flag.example"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupTestEnv(t)
+			e.writeUser(t, cmp.Or(tc.user, "{}"))
+			e.writeProject(t, cmp.Or(tc.project, "{}"))
+			e.writeLocal(t, cmp.Or(tc.local, "{}"))
+			e.writeManaged(t, "managed-settings.json", cmp.Or(tc.managed, "{}"))
+
+			r := mustLoad(t, tc.overrides)
+			if got, _ := Get(r, tc.key); got != tc.want {
+				t.Errorf("%s = %q, want %q", tc.key, got, tc.want)
+			}
+			if tc.waits == "" && len(r.Warnings) != 0 {
+				t.Errorf("nothing waits for trust, but the warnings are %q", r.Warnings)
+			}
+			if tc.waits != "" && !hasWarning(t, r.Warnings, "`tallyfy trust`: "+tc.waits) {
+				t.Errorf("no warning names %s in %q", tc.waits, r.Warnings)
+			}
+		})
+	}
+}
+
+// Only the settings on a short list apply before the user trusts the workspace.
+// Every other one waits, and that covers a field that is added to Settings
+// later: this test gives every field a value.
+func TestWithoutTrustKeepsOnlyTheList(t *testing.T) {
+	var all Settings
+	fill(reflect.ValueOf(&all).Elem())
+	got, err := json.Marshal(all.withoutTrust("ask"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"permissions":{"ask":["x"],"deny":["x"]},"mcp":{"disabledServers":["x"]}}`; string(got) != want {
+		t.Errorf("settings that apply without trust:\n got %s\nwant %s", got, want)
+	}
+}
+
+// fill gives v, and everything in it, a value that is not its zero value.
+func fill(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fill(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			fill(v.Field(i))
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fill(v.Index(0))
+	case reflect.Map:
+		key, value := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fill(key)
+		fill(value)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(key, value)
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int:
+		v.SetInt(1)
+	default:
+		panic("fill knows no " + v.Kind().String())
+	}
+}
+
+// A workspace's file is checked the same way before and after `tallyfy trust`.
+func TestInvalidWorkspaceValuesWarnWithoutTrust(t *testing.T) {
+	e := setupTestEnv(t)
+	e.writeProject(t, `{"output":"xml","update":{"channel":"nightly"},"auth":{"loginMethod":"magic","forceOrg":"org_ws"},"permissions":{"defaultMode":"maybe"}}`)
+	before := mustLoad(t, Overrides{}).Warnings
+	e.trust(t)
+	after := mustLoad(t, Overrides{}).Warnings
+	if len(before) != 5 || !slices.Equal(before, after) {
+		t.Errorf("warnings before trust:\n%q\nand after:\n%q\nwant the same five", before, after)
+	}
+}
+
 func TestInlineSettingsBeatsLocalLosesToManaged(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeLocal(t, `{"org":"org_local"}`)
 
 	r := mustLoad(t, Overrides{SettingsArg: `{"org":"org_inline"}`})
@@ -373,6 +586,7 @@ func TestBaseURLEnv(t *testing.T) {
 
 func TestInvalidJSONFileSkippedWithWarning(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	userPath := e.writeUser(t, `{ this is not json`)
 	e.writeProject(t, `{"org":"org_project"}`)
 
@@ -456,6 +670,40 @@ func TestOrgFromSettingsBeatsState(t *testing.T) {
 	}
 }
 
+// An empty org counts as not set in every settings file. It clears no other
+// org, before and after trust.
+func TestEmptyOrgCountsAsNotSet(t *testing.T) {
+	const empty = `{"org":""}`
+	for _, tc := range []struct {
+		name  string
+		write func(e *testEnv) Overrides
+		want  string
+	}{
+		{"user", func(e *testEnv) Overrides { e.writeUser(t, empty); return Overrides{} }, "org_state"},
+		{"project", func(e *testEnv) Overrides { e.writeProject(t, empty); return Overrides{} }, "org_user"},
+		{"local", func(e *testEnv) Overrides { e.writeLocal(t, empty); return Overrides{} }, "org_user"},
+		{"--settings", func(*testEnv) Overrides { return Overrides{SettingsArg: empty} }, "org_user"},
+		{"managed", func(e *testEnv) Overrides { e.writeManaged(t, "managed-settings.json", empty); return Overrides{} }, "org_user"},
+	} {
+		for _, trusted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s trusted=%t", tc.name, trusted), func(t *testing.T) {
+				e := setupTestEnv(t)
+				if err := SaveState(&State{CurrentOrg: "org_state"}); err != nil {
+					t.Fatal(err)
+				}
+				if trusted {
+					e.trust(t)
+				}
+				e.writeUser(t, `{"org":"org_user"}`)
+				r := mustLoad(t, tc.write(e))
+				if r.Org != tc.want || len(r.Held) != 0 || len(r.Warnings) != 0 {
+					t.Errorf("Org = %q, held = %v, warnings = %q, want %q and nothing that waits", r.Org, r.Held, r.Warnings, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestTypeMismatchedEntriesStripped(t *testing.T) {
 	e := setupTestEnv(t)
 	e.writeUser(t, `{
@@ -527,6 +775,7 @@ func TestOutputValidation(t *testing.T) {
 
 func TestSourcesShadowedKeyShowsWinningScope(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"baseUrl":"https://user.example"}`)
 	projPath := e.writeProject(t, `{"baseUrl":"https://project.example"}`)
 
@@ -582,6 +831,7 @@ func TestManagedDropInsMergeAlphabetically(t *testing.T) {
 
 func TestEnvMapMergeHigherScopeWins(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"env":{"A":"1","B":"2"}}`)
 	projPath := e.writeProject(t, `{"env":{"B":"3"}}`)
 
@@ -598,6 +848,7 @@ func TestEnvMapMergeHigherScopeWins(t *testing.T) {
 
 func TestHooksMergeAndScopeStamp(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"hooks":{"PreLaunch":[{"command":"echo user"}]}}`)
 	e.writeProject(t, `{"hooks":{"PreLaunch":[{"command":"echo project"},{"command":"echo user"}],"PostLaunch":[{"type":"http","url":"https://hooks.example/x"}]}}`)
 
@@ -615,6 +866,107 @@ func TestHooksMergeAndScopeStamp(t *testing.T) {
 	post := r.Hooks["PostLaunch"]
 	if len(post) != 1 || post[0].URL != "https://hooks.example/x" || post[0].Scope != ScopeProject {
 		t.Errorf("PostLaunch = %+v, want one http hook from project scope", post)
+	}
+}
+
+// An entry that several files list applies once, and it counts as coming from
+// the file that asks the least of the user: managed settings first, so that
+// allowManagedRulesOnly sees the rule, then any file outside the project
+// folder, so that the entry does not wait for trust.
+func TestRepeatedEntryScope(t *testing.T) {
+	entries := []struct {
+		key, value, json string
+		scopes           func(*Resolved) []Scope
+	}{
+		{"hooks.PreLaunch", "echo same", `{"hooks":{"PreLaunch":[{"command":"echo same"}]}}`, func(r *Resolved) (out []Scope) {
+			for _, h := range r.Hooks["PreLaunch"] {
+				out = append(out, h.Scope)
+			}
+			return out
+		}},
+		{"permissions.allow", "Tag(list)", `{"permissions":{"allow":["Tag(list)"]}}`, func(r *Resolved) (out []Scope) {
+			for _, a := range r.Allow {
+				out = append(out, a.Scope)
+			}
+			return out
+		}},
+		{"mcp.enabledServers", "tallyfy", `{"mcp":{"enabledServers":["tallyfy"]}}`, func(r *Resolved) (out []Scope) {
+			for _, s := range r.Sources { // a name has no scope of its own
+				if s.Key == "mcp.enabledServers" {
+					out = append(out, s.Scope)
+				}
+			}
+			return out
+		}},
+	}
+	for _, en := range entries {
+		for _, trusted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s trusted=%t", en.key, trusted), func(t *testing.T) {
+				e := setupTestEnv(t)
+				if trusted {
+					e.trust(t)
+				}
+				// check asserts the scope and the file of the one entry.
+				check := func(o Overrides, scope Scope, file string) {
+					t.Helper()
+					r := mustLoad(t, o)
+					if got := en.scopes(r); !slices.Equal(got, []Scope{scope}) {
+						t.Errorf("scopes = %v, want one from %v", got, scope)
+					}
+					want := SourceInfo{Key: en.key, Value: en.value, Scope: scope, File: file}
+					if !slices.Contains(r.Sources, want) {
+						t.Errorf("the sources lack %+v: %+v", want, r.Sources)
+					}
+					if len(r.Warnings) != 0 {
+						t.Errorf("nothing waits for trust, but the warnings are %q", r.Warnings)
+					}
+				}
+				project := e.writeProject(t, en.json)
+				e.writeLocal(t, en.json)
+				if trusted {
+					check(Overrides{}, ScopeProject, project)
+				}
+				check(Overrides{SettingsArg: en.json}, ScopeFlags, "(--settings inline)")
+				user := e.writeUser(t, en.json)
+				check(Overrides{}, ScopeUser, user)
+				managed := e.writeManaged(t, "managed-settings.json", en.json)
+				check(Overrides{}, ScopeManaged, managed)
+			})
+		}
+	}
+}
+
+// An address waits for trust only when the client would send requests somewhere
+// else with it. A slash at the end makes no difference, and an empty address is
+// the default one.
+func TestSameBaseURLDoesNotWait(t *testing.T) {
+	const byDefault, other = "https://api.tallyfy.com", "https://other.example"
+	for _, tc := range []struct {
+		own, workspace string // own is "" when the user sets none
+		waits          bool
+	}{
+		{"", byDefault, false},
+		{"", byDefault + "/", false},
+		{"", "", false},
+		{"", other, true},
+		{other + "/", other, false},
+		{other, other + "//", false},
+		{other, "", true},
+		{other, byDefault, true},
+	} {
+		e := setupTestEnv(t)
+		if tc.own != "" {
+			e.writeUser(t, fmt.Sprintf(`{"baseUrl":%q}`, tc.own))
+		}
+		e.writeProject(t, fmt.Sprintf(`{"baseUrl":%q}`, tc.workspace))
+		r := mustLoad(t, Overrides{})
+		held, waits := r.HeldValue("baseUrl")
+		if waits != tc.waits || waits && held.Value != tc.workspace {
+			t.Errorf("own %q, workspace %q: waits = %t (%q), want %t", tc.own, tc.workspace, waits, held.Value, tc.waits)
+		}
+		if err := r.StopIfHeld("baseUrl", "pass --base-url"); (err != nil) != tc.waits {
+			t.Errorf("own %q, workspace %q: a command that needs it gets %v", tc.own, tc.workspace, err)
+		}
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -105,26 +107,85 @@ func Remove(f *File, name string) bool {
 
 // Snippet renders a ready-to-paste registration for a given MCP client:
 //
-//   - "claude-code": a `claude mcp add` one-liner
+//   - "claude-code": a `claude mcp add` one-liner, with every value quoted for
+//     the shells of goos (a runtime.GOOS value)
 //   - "claude-desktop", "cursor": a pretty {"mcpServers": {...}} JSON fragment
 //
-// Unknown clients are an error listing the supported ones.
-func Snippet(client string, name string, s Server) (string, error) {
+// The note is for the user, and "" when there is nothing to say. Unknown clients
+// are an error listing the supported ones.
+func Snippet(goos, client, name string, s Server) (snippet, note string, err error) {
 	switch client {
 	case "claude-code":
 		if s.Type == "stdio" {
-			parts := append([]string{"claude", "mcp", "add", "--transport", "stdio", name, "--", s.Cmd}, s.Args...)
-			return strings.Join(parts, " "), nil
+			snippet, note = claudeAdd(goos, "stdio", append([]string{name, "--", s.Cmd}, s.Args...))
+		} else {
+			snippet, note = claudeAdd(goos, "http", []string{name, s.URL})
 		}
-		return fmt.Sprintf("claude mcp add --transport http %s %s", name, s.URL), nil
+		return snippet, note, nil
 	case "claude-desktop", "cursor":
 		fragment := File{MCPServers: map[string]Server{name: s}}
 		data, err := json.MarshalIndent(fragment, "", "  ")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return string(data), nil
+		return string(data), "", nil
 	default:
-		return "", fmt.Errorf("unsupported MCP client %q (supported: %s)", client, strings.Join(SupportedClients, ", "))
+		return "", "", fmt.Errorf("unsupported MCP client %q (supported: %s)", client, strings.Join(SupportedClients, ", "))
 	}
+}
+
+// claudeAdd returns the `claude mcp add` line for the shells of goos, with each
+// of words quoted. Windows has two shells, cmd.exe and PowerShell, and a line has
+// to work in both. When a word has no form that does, the line is for Git Bash,
+// and the note says so. MSYS_NO_PATHCONV=1 stops Git Bash from turning a word
+// such as /c into a Windows path.
+func claudeAdd(goos, transport string, words []string) (line, note string) {
+	line, quote := "claude mcp add --transport "+transport, posixQuote
+	if goos == "windows" {
+		if allWindowsSafe(words) {
+			quote = windowsQuote
+		} else {
+			line = "MSYS_NO_PATHCONV=1 " + line
+			note = "run this line in Git Bash. cmd.exe or PowerShell would change one of its values"
+		}
+	}
+	for _, w := range words {
+		line += " " + quote(w)
+	}
+	return line, note
+}
+
+var (
+	// posixPlain matches a word that means only itself in a POSIX shell.
+	posixPlain = regexp.MustCompile(`^[A-Za-z0-9_@+:,./-]+$`)
+	// windowsPlain matches a word that means only itself in cmd.exe and in
+	// PowerShell. A PowerShell script does not get a -- without quotes.
+	windowsPlain = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_:./\\-]*$`)
+	// windowsSafe matches a word that both take as it is inside double quotes.
+	windowsSafe = regexp.MustCompile(`^[\p{L}\p{N} _@+:;,./\\()=~#?'-]+$`)
+)
+
+// allWindowsSafe reports whether windowsQuote can quote every word. A backslash
+// at the end of a word would escape the closing quote.
+func allWindowsSafe(words []string) bool {
+	return !slices.ContainsFunc(words, func(w string) bool {
+		return !windowsSafe.MatchString(w) || strings.HasSuffix(w, `\`)
+	})
+}
+
+// windowsQuote returns a word that is safe on Windows as one word for cmd.exe
+// and PowerShell.
+func windowsQuote(s string) string {
+	if windowsPlain.MatchString(s) {
+		return s
+	}
+	return `"` + s + `"`
+}
+
+// posixQuote returns s as one word for a POSIX shell.
+func posixQuote(s string) string {
+	if posixPlain.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

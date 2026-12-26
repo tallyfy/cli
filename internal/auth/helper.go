@@ -6,11 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
+
+	"github.com/tallyfy/cli/internal/shell"
 )
 
 const (
@@ -58,21 +57,7 @@ func runHelper(command string, extraEnv map[string]string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
 
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd", "/C", command) //nolint:gosec // G204: apiKeyHelper is a user-configured command line, executed by design (spec §6.4)
-	} else {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", command) //nolint:gosec // G204: apiKeyHelper is a user-configured command line, executed by design (spec §6.4)
-	}
-
-	env := os.Environ()
-	for k, v := range extraEnv {
-		// Later entries win on duplicates per os/exec semantics, so
-		// settings-provided env overrides the inherited environment.
-		env = append(env, k+"="+v)
-	}
-	cmd.Env = env
-
+	cmd := shell.Command(ctx, command, extraEnv)
 	stdout := &capWriter{max: helperStdoutCap}
 	stderr := &capWriter{max: helperStderrCap}
 	cmd.Stdout = stdout

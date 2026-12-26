@@ -182,13 +182,6 @@ type result struct {
 // credentials, plus any extra args. token overrides the api-key when non-empty.
 func run(t *testing.T, baseURL, token string, args ...string) result {
 	t.Helper()
-	return runIn(t, "", baseURL, token, args...)
-}
-
-// runIn is run with the binary started in dir. An empty dir keeps the test's
-// own working directory.
-func runIn(t *testing.T, dir, baseURL, token string, args ...string) result {
-	t.Helper()
 	if token == "" {
 		token = e2eToken
 	}
@@ -198,12 +191,24 @@ func runIn(t *testing.T, dir, baseURL, token string, args ...string) result {
 		"--org", "org_test",
 		"--no-input",
 	}, args...)
-	cmd := exec.Command(binPath, full...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"TALLYFY_NO_UPDATE_CHECK=1",
+	return runBinary(t, "", []string{
 		"TALLYFY_API_TOKEN=", // force the flag path, not a stray env token
-	)
+	}, full...)
+}
+
+// runBinary starts the binary in dir with exactly these args. An empty dir
+// keeps the test's own working directory. env is added to the test's own
+// environment and wins over it.
+func runBinary(t *testing.T, dir string, env []string, args ...string) result {
+	t.Helper()
+	return runProgram(t, binPath, dir, env, args...)
+}
+
+func runProgram(t *testing.T, bin, dir string, env []string, args ...string) result {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
+	cmd.Env = append(append(os.Environ(), "TALLYFY_NO_UPDATE_CHECK=1"), env...)
 	var out, errb strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -722,19 +727,20 @@ func TestConfigListLocalOnly(t *testing.T) {
 // The default was once "claude", which the snippet builder rejects, so the
 // bare command always failed.
 func TestMCPSnippetDefaultClient(t *testing.T) {
-	// mcp commands are local: a dead URL proves no request is made.
-	const unused = "http://127.0.0.1:9"
-	// A .tallyfy folder makes the temp dir the project, so nothing is written
+	// The .tallyfy folder makes the temp dir the project, so nothing is written
 	// to a project further up the tree.
-	project := t.TempDir()
-	if err := os.Mkdir(filepath.Join(project, ".tallyfy"), 0o755); err != nil {
-		t.Fatal(err)
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "settings.json", `{}`)
+	// mcp commands are local: a dead URL proves no request is made.
+	run := func(args ...string) result {
+		return ws.run(t, []string{"TALLYFY_BASE_URL=http://127.0.0.1:9"}, args...)
 	}
-	if res := runIn(t, project, unused, "", "mcp", "add", "tallyfy"); res.code != 0 {
+	if res := run("mcp", "add", "tallyfy"); res.code != 0 {
 		t.Fatalf("mcp add: exit = %d, want 0; stderr=%s", res.code, res.stderr)
 	}
+	ws.trust(t) // the snippet comes from a project file
 
-	res := runIn(t, project, unused, "", "mcp", "snippet", "tallyfy")
+	res := run("mcp", "snippet", "tallyfy")
 	if res.code != 0 {
 		t.Fatalf("mcp snippet: exit = %d, want 0; stderr=%s", res.code, res.stderr)
 	}
@@ -744,7 +750,7 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 
 	// Only the --client flag's own help counts: the examples above it and
 	// cobra's "(default ...)" note would name a client even if the help did not.
-	help := runIn(t, project, unused, "", "mcp", "snippet", "--help")
+	help := run("mcp", "snippet", "--help")
 	if help.code != 0 {
 		t.Fatalf("mcp snippet --help: exit = %d, want 0; stderr=%s", help.code, help.stderr)
 	}
@@ -772,7 +778,7 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 		t.Fatal("mcpconfig.SupportedClients is empty, so no client is checked")
 	}
 	for _, client := range mcpconfig.SupportedClients {
-		if res := runIn(t, project, unused, "", "mcp", "snippet", "tallyfy", "--client", client); res.code != 0 {
+		if res := run("mcp", "snippet", "tallyfy", "--client", client); res.code != 0 {
 			t.Errorf("mcp snippet --client %s: exit = %d, want 0; stderr=%s", client, res.code, res.stderr)
 		}
 	}

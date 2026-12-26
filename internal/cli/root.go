@@ -4,7 +4,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"time"
 
@@ -35,6 +34,7 @@ Source: https://github.com/tallyfy/cli`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.SetErr(Stderr)
 
 	pf := root.PersistentFlags()
 	pf.String("org", "", "organization ID (overrides settings and `tallyfy org use`)")
@@ -103,7 +103,7 @@ func Execute() int {
 		if code == ExitGeneric && isCobraUsageError(err) {
 			code = ExitUsage
 		}
-		fmt.Fprintln(os.Stderr, "tallyfy:", err.Error())
+		_, _ = fmt.Fprintln(Stderr, "tallyfy:", err.Error())
 	}
 
 	finish(start, code)
@@ -157,5 +157,5 @@ func finish(start time.Time, code int) {
 		Version:    version.Version,
 		OS:         runtime.GOOS + "/" + runtime.GOARCH,
 	})
-	update.MaybeNotice(ctx.Cfg, os.Stderr, string(ctx.OutputMode), ctx.Quiet)
+	update.MaybeNotice(ctx.Cfg, Stderr, string(ctx.OutputMode), ctx.Quiet)
 }

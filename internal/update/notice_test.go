@@ -131,6 +131,20 @@ func TestMaybeNoticeGates(t *testing.T) {
 	}
 }
 
+// The notice offers only a version that `tallyfy update` would install.
+func TestMaybeNoticeStaysInsideTheManagedLimits(t *testing.T) {
+	for limit, want := range map[string]string{"0.1.9": "", "0.2.0": wantNotice} {
+		noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: "v0.2.0"})
+		cfg := noticeCfg()
+		cfg.RequiredMaximumVersion = limit
+		var buf bytes.Buffer
+		MaybeNotice(cfg, &buf, "table", false)
+		if buf.String() != want {
+			t.Errorf("newest version allowed is %s: got %q, want %q", limit, buf.String(), want)
+		}
+	}
+}
+
 func TestMaybeNoticeUpToDateStaysSilent(t *testing.T) {
 	for _, seen := range []string{"", "v0.1.0", "v0.0.9"} {
 		noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: seen})

@@ -5,6 +5,7 @@ import (
 
 	"github.com/tallyfy/cli/internal/config"
 	"github.com/tallyfy/cli/internal/hooks"
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -17,7 +18,11 @@ func init() {
 target by default.
 
 The active org is stored in state.json and used whenever --org is not passed
-and no "org" setting is configured. Managed policy (forceOrg) overrides it.`,
+and no "org" setting is configured. Managed policy (forceOrg) overrides it.
+
+When the project you are in names another org and you have not trusted that
+project, no org is active. ` + "`org list`" + ` then marks the project's org as waiting
+for trust, and ` + "`org current`" + ` stops with exit code 2.`,
 		}
 		cmd.AddCommand(orgListCmd(), orgUseCmd(), orgCurrentCmd())
 		root.AddCommand(cmd)
@@ -42,17 +47,16 @@ func orgListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			current := ctx.Org
+			active := map[string]string{ctx.Org: "*"}
+			if held, waits := ctx.Cfg.HeldValue("org"); waits {
+				active = map[string]string{held.Value: "waits for trust"}
+			}
 			cols := []string{"ACTIVE", "ID", "NAME", "CREATED"}
 			rows := make([][]string, 0, len(orgs))
 			items := make([]any, 0, len(orgs))
 			for i := range orgs {
 				o := orgs[i]
-				marker := ""
-				if o.ID == current {
-					marker = "*"
-				}
-				rows = append(rows, []string{marker, o.ID, truncate(o.Name, 50), o.CreatedAt})
+				rows = append(rows, []string{active[o.ID], o.ID, truncate(o.Name, 50), o.CreatedAt})
 				items = append(items, o)
 			}
 			return ctx.RenderList(cols, rows, items)
@@ -66,7 +70,12 @@ func orgUseCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "use <id>",
 		Short: "Set the active organization",
-		Args:  cobra.ExactArgs(1),
+		Long: `Set the active organization for commands that name none with --org.
+
+An "org" in a settings file wins over this choice. When the project you are in
+names another org, the choice has no effect in this folder. While that org waits
+for ` + "`tallyfy trust`" + `, the command says so.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, true)
 			if err != nil {
@@ -92,15 +101,23 @@ func orgUseCmd() *cobra.Command {
 			if !found {
 				return &UsageError{Msg: "you do not belong to organization " + id + " (run `tallyfy org list`)"}
 			}
-			state, err := config.LoadState()
+			err = config.UpdateState(func(st *config.State) bool {
+				changed := st.CurrentOrg != id
+				st.CurrentOrg = id
+				return changed
+			})
+			if err != nil {
+				return fileError(err)
+			}
+			ctx.Infof("active organization set to %s\n", id)
+			// What waits for trust depends on the org in use, so look again.
+			after, err := newContext(cmd, false, false)
 			if err != nil {
 				return err
 			}
-			state.CurrentOrg = id
-			if err := config.SaveState(state); err != nil {
-				return err
+			if held, waits := after.Cfg.HeldValue("org"); waits && held.Value != id {
+				ctx.Infof("note: this choice has no effect in this folder: %s sets org to %q, which waits for trust. Pass --org to choose another one here\n", output.Printable(held.File), held.Value)
 			}
-			ctx.Infof("active organization set to %s\n", id)
 			return nil
 		},
 	}
@@ -116,10 +133,13 @@ func orgCurrentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := ctx.StopIfOrgHeld(); err != nil {
+				return err
+			}
 			if ctx.Org == "" {
 				return &UsageError{Msg: "no active organization (run `tallyfy org use <id>` or pass --org)"}
 			}
-			ctx.Printf("%s\n", ctx.Org)
+			ctx.Printf("%s\n", output.Value(ctx.Org))
 			return nil
 		},
 	}

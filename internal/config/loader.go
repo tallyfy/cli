@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,60 +25,84 @@ var (
 // layer is one settings source about to be merged into a Resolved.
 type layer struct {
 	scope Scope
-	file  string // absolute path, "(--settings inline)", or "(flag)"
+	file  string // path (for --settings as typed), "(--settings inline)", "(flag)" or "(env ...)"
 	s     *Settings
-	// trusted reports workspace trust; only consulted for ScopeProject
-	// (gates auth.apiKeyHelper).
-	trusted bool
 }
 
 // Load merges all scopes (Defaults < User < Project < Local < Flags < Managed)
 // into a Resolved config per spec §6.2: scalars override, list keys merge.
 func Load(o Overrides) (*Resolved, error) {
-	def := Defaults()
-	r := &def
-	tr := newSourceTracker()
-	seedDefaultSources(tr, r)
 	var warnings []string
+	layers, projectDir, err := readLayers(o, &warnings)
+	if err != nil {
+		return nil, err
+	}
+	trusted, trustErr := WorkspaceTrusted(projectDir)
+	r, err := merge(layers, trusted)
+	if err != nil {
+		return nil, err
+	}
+	r.ProjectDir, r.Trusted, r.TrustErr = projectDir, trusted, trustErr
+	if !trusted {
+		// A value of the workspace waits for trust when it is in force only in a
+		// merge that trusts the workspace.
+		all, err := merge(layers, true)
+		if err != nil {
+			return nil, err
+		}
+		r.Held = heldValues(r, all)
+		// The first merge does not look at a setting that waits, so it misses the
+		// warning about one that is not valid.
+		for _, w := range all.Warnings {
+			if !slices.Contains(r.Warnings, w) {
+				r.Warnings = append(r.Warnings, w)
+			}
+		}
+		warnings = append(warnings, r.HeldWarnings()...)
+	}
+	r.Warnings = append(warnings, r.Warnings...)
+	return r, nil
+}
 
+// readLayers reads every settings source, lowest precedence first, and finds
+// the project folder ("" when there is none).
+func readLayers(o Overrides, warnings *[]string) (layers []layer, projectDir string, err error) {
 	home := ""
 	if h, err := userHomeDir(); err == nil {
 		home = h
 	}
+	add := func(scope Scope, file string, s *Settings) {
+		if s != nil {
+			layers = append(layers, layer{scope: scope, file: file, s: s})
+		}
+	}
 
 	// 1. User scope: ~/.tallyfy/settings.json.
 	if p := userSettingsPath(); p != "" {
-		s, err := readSettingsLayer(p, false, &warnings)
+		s, err := readSettingsLayer(p, false, warnings)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeUser, file: p, s: s}, tr, &warnings); err != nil {
-			return nil, err
-		}
+		add(ScopeUser, p, s)
 	}
 
 	// 2 + 3. Project and Local scopes, from the nearest .tallyfy walking up.
 	if cwd, err := workingDir(); err == nil {
-		r.ProjectDir = discoverProjectDir(cwd, home)
+		projectDir = discoverProjectDir(cwd, home)
 	}
-	if r.ProjectDir != "" {
-		trusted := WorkspaceTrusted(r.ProjectDir)
-		pj := filepath.Join(r.ProjectDir, ".tallyfy", "settings.json")
-		s, err := readSettingsLayer(pj, false, &warnings)
+	if projectDir != "" {
+		pj := filepath.Join(projectDir, ".tallyfy", "settings.json")
+		s, err := readSettingsLayer(pj, false, warnings)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeProject, file: pj, s: s, trusted: trusted}, tr, &warnings); err != nil {
-			return nil, err
-		}
-		lc := filepath.Join(r.ProjectDir, ".tallyfy", "settings.local.json")
-		s, err = readSettingsLayer(lc, false, &warnings)
+		add(ScopeProject, pj, s)
+		lc := filepath.Join(projectDir, ".tallyfy", "settings.local.json")
+		s, err = readSettingsLayer(lc, false, warnings)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeLocal, file: lc, s: s}, tr, &warnings); err != nil {
-			return nil, err
-		}
+		add(ScopeLocal, lc, s)
 	}
 
 	// 4. Flags scope: the --settings layer, then individual flag overrides.
@@ -87,56 +112,78 @@ func Load(o Overrides) (*Resolved, error) {
 		file := arg
 		if strings.HasPrefix(arg, "{") {
 			file = "(--settings inline)"
-			s, err = parseSettingsJSON([]byte(arg), file, true, &warnings)
+			s, err = parseSettingsJSON([]byte(arg), file, true, warnings)
 		} else {
-			s, err = readSettingsLayer(arg, true, &warnings)
+			s, err = readSettingsLayer(arg, true, warnings)
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if err := applyLayer(r, layer{scope: ScopeFlags, file: file, s: s}, tr, &warnings); err != nil {
-			return nil, err
-		}
+		add(ScopeFlags, file, s)
 	}
 	if o.Org != "" {
-		r.Org = o.Org
-		tr.setScalar("org", o.Org, ScopeFlags, "(flag)")
+		add(ScopeFlags, "(flag)", &Settings{Org: &o.Org})
 	}
 	if o.Output != "" {
 		if !validOutputs[o.Output] {
-			return nil, fmt.Errorf("invalid output %q (valid: table, json, csv, ndjson)", o.Output)
+			return nil, "", fmt.Errorf("invalid output %q (valid: table, json, csv, ndjson)", o.Output)
 		}
-		r.Output = o.Output
-		tr.setScalar("output", o.Output, ScopeFlags, "(flag)")
+		add(ScopeFlags, "(flag)", &Settings{Output: &o.Output})
 	}
-	baseURL, baseFile := o.BaseURL, "(flag)"
-	if baseURL == "" {
-		if env := os.Getenv(EnvBaseURL); env != "" {
-			baseURL, baseFile = env, "(env "+EnvBaseURL+")"
-		}
-	}
-	if baseURL != "" {
-		r.BaseURL = baseURL
-		tr.setScalar("baseUrl", baseURL, ScopeFlags, baseFile)
+	if o.BaseURL != "" {
+		add(ScopeFlags, "(flag)", &Settings{BaseURL: &o.BaseURL})
+	} else if env := os.Getenv(EnvBaseURL); env != "" {
+		add(ScopeFlags, "(env "+EnvBaseURL+")", &Settings{BaseURL: &env})
 	}
 
 	// 5. Managed scope, always last so managed values win. Always tolerant:
 	// a broken managed file is skipped with a warning, never fatal.
 	for _, f := range managedSettingsFiles() {
-		s, err := readSettingsLayer(f, false, &warnings)
+		s, err := readSettingsLayer(f, false, warnings)
 		if err != nil {
+			return nil, "", err
+		}
+		add(ScopeManaged, f, s)
+	}
+	return layers, projectDir, nil
+}
+
+// merge applies the layers in order on top of the defaults. trusted says
+// whether the user trusts the workspace that the project and local layers come
+// from.
+func merge(layers []layer, trusted bool) (*Resolved, error) {
+	def := Defaults()
+	r := &def
+	tr := newSourceTracker()
+	seedDefaultSources(tr, r)
+
+	ownMode := r.PermissionDefaultMode // what the user's own settings say
+	for _, ly := range layers {
+		if ly.scope.FromWorkspace() && !trusted {
+			ly.s = ly.s.withoutTrust(ownMode)
+		}
+		if err := applyLayer(r, ly, tr, &r.Warnings); err != nil {
 			return nil, err
 		}
-		if err := applyLayer(r, layer{scope: ScopeManaged, file: f, s: s}, tr, &warnings); err != nil {
-			return nil, err
+		if !ly.scope.FromWorkspace() {
+			ownMode = r.PermissionDefaultMode
 		}
 	}
 
-	// 6. Org fallback: state.json current_org when no scope set one.
+	// An ask rule wins over the default mode. Under "deny" it would open what
+	// is blocked, so there an untrusted workspace's ask rules wait for trust.
+	if !trusted && r.PermissionDefaultMode == "deny" {
+		r.Ask = slices.DeleteFunc(r.Ask, func(ru Rule) bool { return ru.Scope.FromWorkspace() })
+		tr.lists = slices.DeleteFunc(tr.lists, func(s SourceInfo) bool {
+			return s.Key == "permissions.ask" && s.Scope.FromWorkspace()
+		})
+	}
+
+	// Org fallback: state.json current_org when no scope set one.
 	if r.Org == "" {
 		st, err := LoadState()
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("state: %v", err))
+			r.Warnings = append(r.Warnings, fmt.Sprintf("state: %v", err))
 		} else if st.CurrentOrg != "" {
 			r.Org = st.CurrentOrg
 			if p, perr := statePath(); perr == nil {
@@ -146,7 +193,6 @@ func Load(o Overrides) (*Resolved, error) {
 	}
 
 	r.Sources = tr.finalize()
-	r.Warnings = warnings
 	return r, nil
 }
 
@@ -481,7 +527,8 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 		return true
 	}
 
-	if s.Org != nil {
+	// An empty org counts as not set. It clears no other org.
+	if s.Org != nil && *s.Org != "" {
 		r.Org = *s.Org
 		tr.setScalar("org", r.Org, ly.scope, ly.file)
 	}
@@ -533,8 +580,9 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 
 	for _, ev := range sortedKeys(s.Hooks) {
 		for _, h := range s.Hooks[ev] {
-			if hookExists(r.Hooks[ev], h) {
-				continue // de-dup, first occurrence wins
+			if i := slices.IndexFunc(r.Hooks[ev], h.sameAs); i >= 0 {
+				tr.repeat("hooks."+ev, hookDesc(h), &r.Hooks[ev][i].Scope, ly)
+				continue
 			}
 			h.Scope = ly.scope
 			r.Hooks[ev] = append(r.Hooks[ev], h)
@@ -558,14 +606,10 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 			}
 		}
 		if s.Auth.APIKeyHelper != nil {
-			switch {
-			case ly.scope == ScopeProject && !ly.trusted:
+			if ly.scope == ScopeFlags {
 				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: auth.apiKeyHelper ignored from untrusted project settings; run `tallyfy trust` to allow project-scoped helpers", ly.file))
-			case ly.scope == ScopeFlags:
-				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: auth.apiKeyHelper is honored from user, local, trusted-project, and managed scopes only; ignored", ly.file))
-			default:
+					"%s: auth.apiKeyHelper is honored from user and managed settings, and from project and local settings in a trusted workspace; ignored", ly.file))
+			} else {
 				r.APIKeyHelper = *s.Auth.APIKeyHelper
 				r.APIKeyHelperFrom = ly.scope
 				tr.setScalar("auth.apiKeyHelper", r.APIKeyHelper, ly.scope, ly.file)
@@ -622,17 +666,11 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 }
 
 // appendRules merges permission rules: append in scope order, de-dup on the
-// raw rule text preserving the first occurrence (and its scope).
+// raw rule text.
 func appendRules(dst *[]Rule, raws []string, key string, ly layer, tr *sourceTracker) {
 	for _, raw := range raws {
-		dup := false
-		for _, ex := range *dst {
-			if ex.Raw == raw {
-				dup = true
-				break
-			}
-		}
-		if dup {
+		if i := slices.IndexFunc(*dst, func(ru Rule) bool { return ru.Raw == raw }); i >= 0 {
+			tr.repeat(key, raw, &(*dst)[i].Scope, ly)
 			continue
 		}
 		*dst = append(*dst, Rule{Raw: raw, Scope: ly.scope})
@@ -640,18 +678,13 @@ func appendRules(dst *[]Rule, raws []string, key string, ly layer, tr *sourceTra
 	}
 }
 
-// appendStrings merges list values: append in scope order, de-dup preserving
-// the first occurrence.
+// appendStrings merges list values: append in scope order, de-dup on the text.
 func appendStrings(dst *[]string, in []string, key string, ly layer, tr *sourceTracker) {
 	for _, v := range in {
-		dup := false
-		for _, ex := range *dst {
-			if ex == v {
-				dup = true
-				break
-			}
-		}
-		if dup {
+		if slices.Contains(*dst, v) {
+			i := slices.IndexFunc(tr.lists, func(s SourceInfo) bool { return s.Key == key && s.Value == v })
+			first := tr.lists[i].Scope // unlike a rule or a hook, a string has no scope of its own
+			tr.repeat(key, v, &first, ly)
 			continue
 		}
 		*dst = append(*dst, v)
@@ -659,13 +692,10 @@ func appendStrings(dst *[]string, in []string, key string, ly layer, tr *sourceT
 	}
 }
 
-func hookExists(existing []Hook, h Hook) bool {
-	for _, ex := range existing {
-		if ex.Matcher == h.Matcher && ex.Command == h.Command && ex.Type == h.Type && ex.URL == h.URL {
-			return true
-		}
-	}
-	return false
+// sameAs reports whether two hooks are the same entry, whatever their scopes.
+func (h Hook) sameAs(o Hook) bool {
+	h.Scope, o.Scope = 0, 0
+	return h == o
 }
 
 func hookDesc(h Hook) string {
@@ -696,6 +726,22 @@ func (t *sourceTracker) setScalar(key, value string, scope Scope, file string) {
 
 func (t *sourceTracker) addList(key, value string, scope Scope, file string) {
 	t.lists = append(t.lists, SourceInfo{Key: key, Value: value, Scope: scope, File: file})
+}
+
+// repeat handles a list entry that ly has and an earlier layer, *first,
+// already did. The entry stays where it is and keeps its first scope, with two
+// exceptions. Managed settings take it over, so that it counts as managed. Any
+// other settings from outside the project folder take it over from the project
+// folder, so that it does not wait for trust.
+func (t *sourceTracker) repeat(key, value string, first *Scope, ly layer) {
+	if ly.scope != ScopeManaged && (!first.FromWorkspace() || ly.scope.FromWorkspace()) {
+		return
+	}
+	i := slices.IndexFunc(t.lists, func(s SourceInfo) bool {
+		return s.Key == key && s.Value == value && s.Scope == *first
+	})
+	t.lists[i].Scope, t.lists[i].File = ly.scope, ly.file
+	*first = ly.scope
 }
 
 // finalize returns all provenance entries sorted by key (stable, so list

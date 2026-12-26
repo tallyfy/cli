@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -609,4 +612,29 @@ func TestNameOrFileBody(t *testing.T) {
 		_, err := nameOrFileBody(path, "name", "", missingMsg)
 		_ = wantUsageError(t, err)
 	})
+}
+
+// Text that nobody quoted, such as an answer of the API, still cannot act on the
+// terminal.
+func TestScreenOutputHasNoControlCharacter(t *testing.T) {
+	const raw, visible = "x\x1b[2K", `x\x1b[2K`
+	old := Stdout
+	t.Cleanup(func() { Stdout = old })
+	c := &Context{OutputMode: output.ModeTable}
+	for name, write := range map[string]func(){
+		"RenderItem": func() { _ = c.RenderItem([]string{"NAME"}, []string{raw}, nil) },
+		"RenderList": func() { _ = c.RenderList([]string{"NAME"}, [][]string{{raw}}, nil) },
+		"Printf":     func() { c.Printf("%s\n", raw) },
+		"DryRunf":    func() { c.DryRunf("%s", raw) },
+	} {
+		var buf bytes.Buffer
+		Stdout = &buf
+		write()
+		if got := buf.String(); strings.Contains(got, "\x1b") || !strings.Contains(got, visible) {
+			t.Errorf("%s wrote %q, want %s in it", name, got, visible)
+		}
+	}
+	if NewRootCmd().ErrOrStderr() != Stderr {
+		t.Error("the commands do not write their messages to Stderr")
+	}
 }

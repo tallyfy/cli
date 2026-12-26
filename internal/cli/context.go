@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ type Context struct {
 	Cred *auth.Credential
 	API  *tallyfy.Client
 
-	Org string // effective org (managed forceOrg > --org > state.json current > settings)
+	Org string // effective org (managed settings > --org > other settings files > `tallyfy org use`)
 
 	OutputMode  output.Mode
 	Interactive bool // stdin AND stdout are TTYs and --no-input not set
@@ -79,6 +80,11 @@ var lastContext *Context
 // NewContext loads config and (when needsAuth) resolves a credential and
 // builds the API client. Commands call this at the top of RunE.
 func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
+	return newContext(cmd, needsAuth, true)
+}
+
+// newContext is NewContext, with a choice to print the load warnings or not.
+func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 	f := readGlobalFlags(cmd)
 	out := f.Output
 	if f.JSON {
@@ -93,8 +99,15 @@ func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range cfg.Warnings {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+	// `tallyfy update` starts in every version, because the newest one can be one
+	// that the managed settings allow.
+	if err := config.VersionGate(cfg, version.Version); err != nil && cmd.CommandPath() != "tallyfy update" {
+		return nil, err
+	}
+	if warn {
+		for _, w := range slices.Concat(cfg.Warnings, ignoredRules(cfg.Deny, cfg.Ask)) {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", output.Printable(w))
+		}
 	}
 
 	mode, err := output.ParseMode(cfg.Output)
@@ -120,13 +133,17 @@ func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
 	}
 
 	if needsAuth {
+		baseURL, err := ctx.RequireBaseURL()
+		if err != nil {
+			return nil, err
+		}
 		cred, err := auth.NewResolver().Resolve(cfg, f.APIKey)
 		if err != nil {
 			return nil, err
 		}
 		ctx.Cred = cred
 		opts := tallyfy.Options{
-			BaseURL:   cfg.BaseURL,
+			BaseURL:   baseURL,
 			Token:     cred.Token,
 			UserAgent: fmt.Sprintf("tallyfy-cli/%s (%s/%s)", version.Version, runtime.GOOS, runtime.GOARCH),
 		}
@@ -148,8 +165,24 @@ func effectiveOrg(cfg *config.Resolved) string {
 	return cfg.Org
 }
 
-// RequireOrg errors with a helpful message when no org context exists.
+// RequireBaseURL returns the address to send requests to. It errors when the
+// workspace names another one that waits for trust.
+func (c *Context) RequireBaseURL() (string, error) {
+	return c.Cfg.BaseURL, c.Cfg.StopIfHeld("baseUrl", "pass --base-url or set "+config.EnvBaseURL)
+}
+
+// StopIfOrgHeld errors when the workspace names another org than the user's,
+// and that one waits for trust.
+func (c *Context) StopIfOrgHeld() error {
+	return c.Cfg.StopIfHeld("org", "pass --org")
+}
+
+// RequireOrg errors with a helpful message when no org context exists, or when
+// the workspace names another org that waits for trust.
 func (c *Context) RequireOrg() (string, error) {
+	if err := c.StopIfOrgHeld(); err != nil {
+		return "", err
+	}
 	if c.Org == "" {
 		return "", fmt.Errorf("no organization selected: pass --org <id>, run `tallyfy org use <id>`, or set \"org\" in settings")
 	}
@@ -207,7 +240,7 @@ func (c *Context) FirePre(event string, payload hooks.Payload, tokenResource, to
 	tok := permissions.Token{Resource: tokenResource, Verb: tokenVerb}
 	warns, err := hooks.NewRunner(c.hookOptions(tok)).Fire(event, c.Cfg.Hooks[event], payload)
 	for _, w := range warns {
-		fmt.Fprintln(os.Stderr, "warning:", w)
+		_, _ = fmt.Fprintln(Stderr, "warning:", w)
 	}
 	return err
 }
@@ -223,14 +256,14 @@ func (c *Context) FirePost(event string, payload hooks.Payload, tokenResource, t
 	tok := permissions.Token{Resource: tokenResource, Verb: tokenVerb}
 	warns, _ := hooks.NewRunner(c.hookOptions(tok)).Fire(event, c.Cfg.Hooks[event], payload)
 	for _, w := range warns {
-		fmt.Fprintln(os.Stderr, "warning:", w)
+		_, _ = fmt.Fprintln(Stderr, "warning:", w)
 	}
 }
 
 func (c *Context) hookOptions(tok permissions.Token) hooks.Options {
 	return hooks.Options{
 		Env:              c.Cfg.Env,
-		WorkspaceTrusted: config.WorkspaceTrusted(c.Cfg.ProjectDir),
+		WorkspaceTrusted: c.Cfg.Trusted,
 		MatchToken: func(matcher string) (bool, error) {
 			return permissions.MatchesMatcher(matcher, tok, c.Org)
 		},
@@ -245,7 +278,7 @@ func (c *Context) confirm(prompt string) bool {
 	if !c.Interactive {
 		return false
 	}
-	fmt.Fprintf(os.Stderr, "%s [y/N]: ", prompt)
+	_, _ = fmt.Fprintf(Stderr, "%s [y/N]: ", prompt)
 	var answer string
 	_, _ = fmt.Fscanln(os.Stdin, &answer)
 	answer = strings.ToLower(strings.TrimSpace(answer))
@@ -261,12 +294,24 @@ func (c *Context) ConfirmDestructive(what string) error {
 	return &UsageError{Msg: fmt.Sprintf("refusing to %s without confirmation (pass --yes in non-interactive runs)", what)}
 }
 
+// ignoredRules returns a warning for each rule that does not parse. Such a rule
+// has no effect.
+func ignoredRules(sets ...[]config.Rule) []string {
+	var out []string
+	for _, r := range slices.Concat(sets...) {
+		if _, err := permissions.Parse(r.Raw); err != nil {
+			out = append(out, fmt.Sprintf("ignored a rule of the %s settings: %v", r.Scope, err))
+		}
+	}
+	return out
+}
+
 func toRules(in []config.Rule) []permissions.Rule {
 	out := make([]permissions.Rule, 0, len(in))
 	for _, r := range in {
 		p, err := permissions.Parse(r.Raw)
 		if err != nil {
-			continue // invalid rules are reported by doctor; skip at runtime
+			continue // ignoredRules names it
 		}
 		p.Scope = r.Scope
 		out = append(out, p)

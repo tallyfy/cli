@@ -1,13 +1,20 @@
 package cli
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/auth"
 	"github.com/tallyfy/cli/internal/config"
-	"github.com/tallyfy/cli/internal/permissions"
+	"github.com/tallyfy/cli/internal/mcpconfig"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 func init() {
@@ -33,7 +40,7 @@ Run this first whenever a command misbehaves.`,
 				rows := make([][]string, 0, len(checks))
 				items := make([]any, 0, len(checks))
 				for _, c := range checks {
-					rows = append(rows, []string{c.name, c.status, c.detail})
+					rows = append(rows, ctx.fileRow(c.name, c.status, c.detail))
 					items = append(items, map[string]string{"check": c.name, "status": c.status, "detail": c.detail})
 				}
 				return ctx.RenderList(cols, rows, items)
@@ -60,13 +67,19 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	checks = append(checks, doctorCheck{"configuration", cfgStatus, cfgDetail})
 
 	// 2. Base URL.
-	checks = append(checks, doctorCheck{"base URL", "ok", ctx.Cfg.BaseURL})
+	baseURL, held := ctx.RequireBaseURL()
+	checks = append(checks, valueCheck("base URL", baseURL, held))
 
 	// 3. Credential + 4. API identity.
 	cred, resolveErr := auth.NewResolver().Resolve(ctx.Cfg, apiKey)
 	store := auth.NewStore()
 	if resolveErr != nil || cred == nil {
-		checks = append(checks, doctorCheck{"credential", "fail", "none found (run `tallyfy login` or set TALLYFY_API_TOKEN)"})
+		detail := "none found (run `tallyfy login` or set TALLYFY_API_TOKEN)"
+		var notTrusted *config.NotTrustedError
+		if errors.As(resolveErr, &notTrusted) {
+			detail = resolveErr.Error()
+		}
+		checks = append(checks, doctorCheck{"credential", "fail", detail})
 		checks = append(checks, doctorCheck{"API identity", "fail", "skipped (no credential)"})
 	} else {
 		checks = append(checks, doctorCheck{"credential", "ok", "resolved from " + string(cred.Source)})
@@ -78,15 +91,14 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	}
 
 	// 5. Active organization.
-	if ctx.Org == "" {
-		checks = append(checks, doctorCheck{"active org", "warn", "none set (pass --org or run `tallyfy org use <id>`)"})
+	if held := ctx.StopIfOrgHeld(); ctx.Org != "" || held != nil {
+		checks = append(checks, valueCheck("active org", cmp.Or(ctx.Org, "none"), held))
 	} else {
-		checks = append(checks, doctorCheck{"active org", "ok", ctx.Org})
+		checks = append(checks, doctorCheck{"active org", "warn", "none set (pass --org or run `tallyfy org use <id>`)"})
 	}
 
 	// 6. Permission rules parse.
-	invalid := countInvalidRules(ctx.Cfg)
-	if invalid > 0 {
+	if invalid := len(ignoredRules(ctx.Cfg.Allow, ctx.Cfg.Ask, ctx.Cfg.Deny)); invalid > 0 {
 		checks = append(checks, doctorCheck{"permission rules", "warn", fmt.Sprintf("%d rule(s) failed to parse and are ignored", invalid)})
 	} else {
 		checks = append(checks, doctorCheck{"permission rules", "ok", fmt.Sprintf("default mode %q, all rules valid", ctx.Cfg.PermissionDefaultMode)})
@@ -96,23 +108,42 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	checks = append(checks, doctorCheck{"credential backend", "ok", store.Backend()})
 
 	// 8. Managed policy.
-	if ctx.Cfg.ForceOrg != "" || ctx.Cfg.AllowManagedRulesOnly {
+	if slices.ContainsFunc(ctx.Cfg.Sources, func(s config.SourceInfo) bool { return s.Scope == config.ScopeManaged }) {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "active (managed settings present)"})
 	} else {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "none"})
 	}
 
+	// 9. Workspace trust.
+	trust := doctorCheck{"workspace trust", "ok", "nothing waits for `tallyfy trust`"}
+	if waiting := append(ctx.Cfg.HeldWarnings(), heldFiles(ctx.Cfg)...); len(waiting) > 0 {
+		trust.status, trust.detail = "warn", strings.Join(waiting, "; ")
+	}
+	checks = append(checks, trust)
+
 	return checks
 }
 
-func countInvalidRules(cfg *config.Resolved) int {
-	invalid := 0
-	for _, set := range [][]config.Rule{cfg.Allow, cfg.Ask, cfg.Deny} {
-		for _, r := range set {
-			if _, err := permissions.Parse(r.Raw); err != nil {
-				invalid++
-			}
+// valueCheck reports the user's own value. It is a warning when held says that
+// the workspace names another one, which waits for trust.
+func valueCheck(name, value string, held error) doctorCheck {
+	if held != nil {
+		return doctorCheck{name, "warn", value + ". " + held.Error()}
+	}
+	return doctorCheck{name, "ok", value}
+}
+
+// heldFiles names the workspace's saved commands and MCP servers when they wait
+// for trust. HeldWarnings names the settings.
+func heldFiles(cfg *config.Resolved) []string {
+	if cfg.ProjectDir == "" || cfg.Trusted {
+		return nil
+	}
+	var out []string
+	for _, path := range []string{filepath.Join(cfg.ProjectDir, ".tallyfy", "commands"), mcpconfig.Path(cfg.ProjectDir)} {
+		if _, err := os.Stat(path); err == nil {
+			out = append(out, output.Printable(path)+" waits for trust: "+cfg.NextStep())
 		}
 	}
-	return invalid
+	return out
 }

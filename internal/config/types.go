@@ -50,6 +50,14 @@ func (s Scope) String() string {
 	return "unknown"
 }
 
+// FromWorkspace reports whether the scope is read from the project folder.
+// Its files may have arrived with a cloned repository, so until `tallyfy trust`
+// only the settings that make the CLI stricter apply. Settings.withoutTrust has
+// the list.
+func (s Scope) FromWorkspace() bool {
+	return s == ScopeProject || s == ScopeLocal
+}
+
 // Settings is the raw JSON shape of a settings file at any scope. Pointer
 // fields distinguish "absent" from "zero" so the merge is precise.
 type Settings struct {
@@ -72,7 +80,8 @@ type Settings struct {
 }
 
 // PermissionsBlock holds Resource(verb) rule lists. Allow/Ask/Deny MERGE
-// across scopes; DefaultMode and AllowManagedRulesOnly are scalars.
+// across scopes; DefaultMode and AllowManagedRulesOnly are scalars. An
+// untrusted workspace can only tighten them.
 type PermissionsBlock struct {
 	DefaultMode           *string  `json:"defaultMode,omitempty"` // "allow" | "ask" | "deny"
 	Allow                 []string `json:"allow,omitempty"`
@@ -96,14 +105,15 @@ type Hook struct {
 	Type    string `json:"type,omitempty"`    // "exec" | "http"
 	URL     string `json:"url,omitempty"`     // http hooks
 	// Scope is stamped by the loader (not part of the file format) so the
-	// hooks runner can enforce trusted-scope execution rules.
+	// hooks runner can hold project and local hooks until the workspace is
+	// trusted.
 	Scope Scope `json:"-"`
 }
 
 // AuthBlock configures authentication behavior.
 type AuthBlock struct {
 	LoginMethod  *string `json:"loginMethod,omitempty"`  // "token" (v1); "oauth" reserved
-	APIKeyHelper *string `json:"apiKeyHelper,omitempty"` // honored from user/local/managed scopes ONLY
+	APIKeyHelper *string `json:"apiKeyHelper,omitempty"` // user or managed scope, or project/local in a trusted workspace
 	ForceOrg     *string `json:"forceOrg,omitempty"`     // managed scope only
 }
 
@@ -152,10 +162,10 @@ type Resolved struct {
 
 	Hooks map[string][]Hook // event name -> hooks (scope-stamped, all scopes merged)
 
-	Env map[string]string // injected into hook/helper subprocesses
+	Env map[string]string // injected into hook/helper subprocesses. Never from an untrusted workspace.
 
 	AuthLoginMethod  string
-	APIKeyHelper     string // path; empty if unset. Loader guarantees trusted-scope origin.
+	APIKeyHelper     string // command line; empty if unset. Never from an untrusted workspace.
 	APIKeyHelperFrom Scope
 	ForceOrg         string // managed only; overrides Org when set
 
@@ -170,12 +180,20 @@ type Resolved struct {
 
 	// Sources lists provenance for every resolved key (for --show-sources).
 	Sources []SourceInfo
+	// Held lists the values of an untrusted workspace that trusting it would
+	// bring into force. None of them is in the fields above. A value that managed
+	// settings overrule is not listed, because trust would not change that.
+	Held []SourceInfo
 	// Warnings collected during load (invalid managed entries, ignored keys,
 	// unreadable files). Printed to stderr by the CLI once per invocation.
 	Warnings []string
 	// ProjectDir is the directory containing the discovered .tallyfy project
-	// config ("" when none). Used for workspace trust decisions.
+	// config ("" when none).
 	ProjectDir string
+	// Trusted reports whether the user trusts ProjectDir. When the trust list
+	// cannot be read it is false, and TrustErr says why.
+	Trusted  bool
+	TrustErr error
 }
 
 // Overrides carries per-invocation values from CLI flags (ScopeFlags) plus

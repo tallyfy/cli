@@ -26,10 +26,11 @@ brew install tallyfy/tap/tallyfy
 Grab a binary from [Releases](https://github.com/tallyfy/cli/releases), verify the checksum, and put it on your `PATH`:
 
 ```sh
-curl -fsSLO https://github.com/tallyfy/cli/releases/latest/download/tallyfy_0.1.0_darwin_arm64.tar.gz
-curl -fsSLO https://github.com/tallyfy/cli/releases/latest/download/checksums.txt
+VERSION=0.1.6
+curl -fsSLO "https://github.com/tallyfy/cli/releases/download/v${VERSION}/tallyfy_${VERSION}_darwin_arm64.tar.gz"
+curl -fsSLO "https://github.com/tallyfy/cli/releases/download/v${VERSION}/checksums.txt"
 shasum -a 256 --check --ignore-missing checksums.txt
-tar -xzf tallyfy_0.1.0_darwin_arm64.tar.gz tallyfy
+tar -xzf "tallyfy_${VERSION}_darwin_arm64.tar.gz" tallyfy
 sudo mv tallyfy /usr/local/bin/
 ```
 
@@ -112,7 +113,7 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 |------|---------|
 | 0 | Success |
 | 1 | Generic error |
-| 2 | Usage or bad flags |
+| 2 | Usage or bad flags, or a project value that waits for `tallyfy trust` |
 | 3 | Authentication error |
 | 4 | Blocked by a permission rule |
 | 5 | Not found |
@@ -125,6 +126,8 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 ## Configuration and safety
 
 Settings live in layered JSON files with strict precedence (managed policy > flags > local > project > user > built-in defaults). Scalar keys override by precedence; permission rules, hooks, and MCP server lists merge across scopes.
+
+A project's `.tallyfy/` folder can come from someone else. Until you run `tallyfy trust` in that project, only the few settings that make the CLI stricter apply, such as deny rules. Every other setting is skipped with a warning, and a skipped hook does not stop the command. When the project names a `baseUrl`, an `org` or an `auth.apiKeyHelper` other than yours, a command that needs it stops with exit code 2 and says how to go on. [SECURITY.md](SECURITY.md) has the whole list, and what to do in CI.
 
 ```jsonc
 // ~/.tallyfy/settings.json
@@ -151,6 +154,8 @@ A hook gets a JSON event on its standard input. When it runs for `task complete`
 | `caller_answer` | `approved` or `rejected`, the answer you gave with `--approve` or `--reject` | `PreComplete`, `PostComplete` |
 | `task_complete` | `true` or `false`. It is `false` while other people still have to complete the task | `PostComplete` |
 | `is_approved` | `true` or `false`, the answer of the whole task. It is there only once the task has one | `PostComplete` |
+
+On Windows, a hook that names a program or a script without a path gets it from your `PATH`, and not from the current folder. For one in the current folder, write `.\name` or its full path. The same goes for `auth.apiKeyHelper`.
 
 When you are stuck:
 

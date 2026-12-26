@@ -60,6 +60,7 @@ func TestGet(t *testing.T) {
 
 func TestListEffectiveOrderedWithScopes(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	e.writeUser(t, `{"org":"org_user","permissions":{"allow":["A(x)"]}}`)
 	e.writeProject(t, `{"org":"org_project","permissions":{"allow":["B(y)"]}}`)
 
@@ -159,6 +160,7 @@ func TestSetKeyListValues(t *testing.T) {
 
 func TestSetKeyProjectAndLocalScopes(t *testing.T) {
 	e := setupTestEnv(t)
+	e.trust(t)
 	if err := SetKey("project", e.project, "org", "org_project"); err != nil {
 		t.Fatalf("SetKey project: %v", err)
 	}
@@ -258,11 +260,14 @@ func TestSetKeyBackupRotationKeepsFiveNewest(t *testing.T) {
 		t.Fatalf("backups after first write = %v, want none", got)
 	}
 
-	// Seed 5 old backups plus one non-timestamp file that must survive.
+	// Seed 5 old backups plus two files of another kind that must survive.
 	for _, ts := range []int64{1000, 2000, 3000, 4000, 5000} {
 		writeFileT(t, fmt.Sprintf("%s.bak.%d", p, ts), "old")
 	}
-	writeFileT(t, p+".bak.notatimestamp", "keep me")
+	kept := []string{p + ".bak.notatimestamp", filepath.Join(filepath.Dir(p), "999")}
+	for _, name := range kept {
+		writeFileT(t, name, "keep me")
+	}
 
 	if err := SetKey("user", "", "org", "v1"); err != nil {
 		t.Fatalf("SetKey: %v", err)
@@ -283,8 +288,10 @@ func TestSetKeyBackupRotationKeepsFiveNewest(t *testing.T) {
 	if got[4] <= 5000 {
 		t.Errorf("newest backup ts = %d, want a fresh unix timestamp", got[4])
 	}
-	if _, err := os.Stat(p + ".bak.notatimestamp"); err != nil {
-		t.Errorf("non-timestamp backup was deleted: %v", err)
+	for _, name := range kept {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("a file that is not a backup was deleted: %v", err)
+		}
 	}
 
 	// The fresh backup holds the pre-write content (org v0).
@@ -295,6 +302,21 @@ func TestSetKeyBackupRotationKeepsFiveNewest(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "v0") {
 		t.Errorf("fresh backup content = %s, want the previous file (org v0)", data)
+	}
+}
+
+// The name of a project folder is a name, also when it does not work as a pattern.
+func TestSetKeyInAFolderWithAnyName(t *testing.T) {
+	e := setupTestEnv(t)
+	proj := filepath.Join(e.home, "code", "a[b")
+	for _, org := range []string{"v0", "v1"} { // the second write takes a backup
+		if err := SetKey("project", proj, "org", org); err != nil {
+			t.Fatalf("SetKey: %v", err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(proj, ".tallyfy", "settings.json"))
+	if err != nil || !strings.Contains(string(data), "v1") {
+		t.Errorf("settings = %s (%v), want org v1", data, err)
 	}
 }
 

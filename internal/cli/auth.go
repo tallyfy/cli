@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/tallyfy/cli/internal/auth"
+	"github.com/tallyfy/cli/internal/config"
 )
 
 func init() {
@@ -58,7 +60,10 @@ Non-interactive:
 			if err != nil {
 				return err
 			}
-			baseURL := ctx.Cfg.BaseURL
+			baseURL, err := ctx.RequireBaseURL()
+			if err != nil {
+				return err
+			}
 			fromStdin, _ := cmd.Flags().GetBool("stdin")
 			noBrowser, _ := cmd.Flags().GetBool("no-browser")
 
@@ -73,9 +78,9 @@ Non-interactive:
 				if !noBrowser {
 					_ = auth.OpenBrowser(loginURL)
 				}
-				fmt.Fprint(os.Stderr, "Paste your API token: ")
+				_, _ = fmt.Fprint(Stderr, "Paste your API token: ")
 				b, rerr := term.ReadPassword(int(os.Stdin.Fd()))
-				fmt.Fprintln(os.Stderr)
+				_, _ = fmt.Fprintln(Stderr)
 				if rerr != nil {
 					return fmt.Errorf("read token: %w", rerr)
 				}
@@ -133,15 +138,23 @@ func authStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			baseURL, err := ctx.RequireBaseURL()
+			if err != nil {
+				return err
+			}
 			apiKey, _ := cmd.Flags().GetString("api-key")
 			cred, resolveErr := auth.NewResolver().Resolve(ctx.Cfg, apiKey)
+			var notTrusted *config.NotTrustedError
+			if errors.As(resolveErr, &notTrusted) {
+				return resolveErr
+			}
 			store := auth.NewStore()
 
 			source := "none"
 			identity := ""
 			if resolveErr == nil && cred != nil {
 				source = string(cred.Source)
-				if me, verr := auth.ValidateToken(ctx.Cfg.BaseURL, cred.Token); verr == nil {
+				if me, verr := auth.ValidateToken(baseURL, cred.Token); verr == nil {
 					identity = fmt.Sprintf("%s (%s)", me.Email, me.ID.String())
 				} else {
 					identity = "token present but validation failed: " + verr.Error()
