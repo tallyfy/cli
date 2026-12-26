@@ -892,6 +892,11 @@ func TestOrgUseSaysWhenItHasNoEffectHere(t *testing.T) {
 	if res := use("org_test"); strings.Contains(res.stderr, line) {
 		t.Errorf("the project names the same org, but stderr=%s", res.stderr)
 	}
+	// Nothing waits before the switch, because the project names the org in use.
+	writeFile(t, ws.home, "state.json", `{"current_org":"org_ws"}`)
+	if res := use("org_ws"); !strings.Contains(res.stderr, line) {
+		t.Errorf("the switch leaves the project's org: no word about it: %s", res.stderr)
+	}
 	if help := runBinary(t, ws.dir, ws.env(), "org", "use", "--help"); !strings.Contains(help.stdout, "the choice has no effect in this folder") {
 		t.Errorf("the help does not say it: %s", help.stdout)
 	}

@@ -109,7 +109,12 @@ for ` + "`tallyfy trust`" + `, the command says so.`,
 				return err
 			}
 			ctx.Infof("active organization set to %s\n", id)
-			if held, waits := ctx.Cfg.HeldValue("org"); waits && held.Value != id {
+			// What waits for trust depends on the org in use, so look again.
+			after, err := newContext(cmd, false, false)
+			if err != nil {
+				return err
+			}
+			if held, waits := after.Cfg.HeldValue("org"); waits && held.Value != id {
 				ctx.Infof("note: this choice has no effect in this folder: %s sets org to %q, which waits for trust. Pass --org to choose another one here\n", held.File, held.Value)
 			}
 			return nil
