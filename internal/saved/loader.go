@@ -70,12 +70,15 @@ func LoadAll(projectDir string, trusted bool) ([]Command, error) {
 // loadDir loads every *.yaml in dir into byName, stamping Source and Path.
 // Entries from a later-loaded source replace same-named earlier ones.
 func loadDir(dir, source string, byName map[string]Command) {
-	matches, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	files, err := os.ReadDir(dir) // in the order of their names
 	if err != nil {
-		return // ErrBadPattern cannot happen with a literal suffix
+		return // most folders have no saved commands
 	}
-	sort.Strings(matches)
-	for _, path := range matches {
+	for _, f := range files {
+		if filepath.Ext(f.Name()) != ".yaml" {
+			continue
+		}
+		path := filepath.Join(dir, f.Name())
 		data, err := os.ReadFile(path) //nolint:gosec // G304: reads the user's own saved-command *.yaml files from resolved config dirs
 		if err != nil {
 			LastWarnings = append(LastWarnings, fmt.Sprintf("%s: %v", path, err))
@@ -143,8 +146,8 @@ func Expand(c Command, params map[string]string) ([]string, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("saved command %q: missing required parameter(s): %s (pass --%s <value>)",
-			c.Name, strings.Join(missing, ", "), strings.Join(missing, " <value> --"))
+		return nil, fmt.Errorf("saved command %q: missing required parameter(s): %s (pass --param %s=<value>)",
+			c.Name, strings.Join(missing, ", "), strings.Join(missing, "=<value> --param "))
 	}
 
 	var unknown []string

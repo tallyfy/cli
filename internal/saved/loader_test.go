@@ -111,6 +111,22 @@ func TestLoadAllNotTrustedKeepsTheUsersCommand(t *testing.T) {
 	}
 }
 
+// The name of a project folder is a name, also when it reads as a pattern for the
+// folder next to it.
+func TestLoadAllReadsOnlyTheFolderItself(t *testing.T) {
+	fakeHome(t)
+	parent := t.TempDir()
+	writeCommandFile(t, filepath.Join(parent, "a"), "other.yaml", "command: another project\n")
+	proj := filepath.Join(parent, "[ab]")
+	writeCommandFile(t, proj, "own.yaml", "command: this project\n")
+	writeCommandFile(t, proj, "own.yaml.txt", "command: not a yaml file\n")
+
+	cmds, err := LoadAll(proj, true)
+	if err != nil || len(cmds) != 1 || cmds[0].Name != "own" {
+		t.Errorf("LoadAll = %+v, %v, want only the project's own command", cmds, err)
+	}
+}
+
 func TestLoadAllSkipsInvalidFiles(t *testing.T) {
 	fakeHome(t)
 	proj := t.TempDir()
@@ -214,8 +230,8 @@ func TestExpandMissingParams(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing params")
 	}
-	if !strings.Contains(err.Error(), "email") {
-		t.Errorf("error should name the missing param: %v", err)
+	if !strings.Contains(err.Error(), "(pass --param email=<value>)") {
+		t.Errorf("error should name the missing param and how to pass it: %v", err)
 	}
 	_, err = Expand(c, nil)
 	if err == nil || !strings.Contains(err.Error(), "name") || !strings.Contains(err.Error(), "email") {

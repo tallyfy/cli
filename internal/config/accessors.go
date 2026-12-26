@@ -341,7 +341,8 @@ func writeSettingsWithBackup(path string, m map[string]any) error {
 // rotateBackups removes all but the maxBackups newest <path>.bak.<unix-ts>
 // files. Files whose suffix is not a unix timestamp are left alone.
 func rotateBackups(path string) error {
-	matches, err := filepath.Glob(path + ".bak.*")
+	dir, prefix := filepath.Dir(path), filepath.Base(path)+".bak."
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -350,13 +351,13 @@ func rotateBackups(path string) error {
 		ts   int64
 	}
 	var backups []backup
-	for _, name := range matches {
-		suffix := strings.TrimPrefix(name, path+".bak.")
+	for _, f := range files {
+		suffix, ok := strings.CutPrefix(f.Name(), prefix)
 		ts, err := strconv.ParseInt(suffix, 10, 64)
-		if err != nil {
+		if !ok || err != nil {
 			continue // not one of ours; never delete what we don't understand
 		}
-		backups = append(backups, backup{name: name, ts: ts})
+		backups = append(backups, backup{name: filepath.Join(dir, f.Name()), ts: ts})
 	}
 	sort.Slice(backups, func(i, j int) bool { return backups[i].ts > backups[j].ts })
 	for _, old := range backups[min(maxBackups, len(backups)):] {
