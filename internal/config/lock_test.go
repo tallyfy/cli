@@ -80,7 +80,11 @@ func TestLockThatCannotBeTaken(t *testing.T) {
 	}{
 		{syscall.EACCES, false},
 		{syscall.ENOSYS, true},
+		{syscall.ENOLCK, true}, // NFS on Linux, when no lock service runs
 	} {
+		if err := SaveState(&State{}); err != nil { // without trust there is something to change
+			t.Fatal(err)
+		}
 		tryLock = func(*os.File) (bool, error) { return false, tc.system }
 		start := time.Now()
 		err := TrustWorkspace(e.project)
@@ -91,6 +95,24 @@ func TestLockThatCannotBeTaken(t *testing.T) {
 			t.Errorf("the system says %q: trusted = %t (%v), want %t", tc.system, trusts(e.project), err, tc.goesOn)
 		}
 	}
+}
+
+// A signal can end a try before it has an answer. Then the lock is tried again.
+func TestLockIsTriedAgainAfterASignal(t *testing.T) {
+	oldTry := tryLock
+	t.Cleanup(func() { tryLock = oldTry })
+	tries := 0
+	tryLock = func(f *os.File) (bool, error) {
+		if tries++; tries == 1 {
+			return false, syscall.EINTR
+		}
+		return oldTry(f)
+	}
+	unlock, err := lockFile(filepath.Join(t.TempDir(), "file"))
+	if err != nil || tries != 2 {
+		t.Fatalf("%d tries (%v), want 2 and the lock", tries, err)
+	}
+	unlock()
 }
 
 // The lock ends with the command that holds it, also when that one is killed.
