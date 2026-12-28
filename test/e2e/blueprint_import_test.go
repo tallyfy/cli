@@ -63,6 +63,7 @@ type importAPI struct {
 	// The target org's tags (id -> title), whether it has single sign-on on,
 	// and its company domains. Every member's email is member<id>@example.com.
 	tags        map[string]string
+	folders     map[string]bool // the target org's process folder ids
 	samlEnabled bool
 	domains     []string
 	lookups     map[string]int    // GETs per lookup route: users, groups, tags, org, domains
@@ -350,6 +351,11 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 			fail422(w, "The selected default tag is invalid.")
 			return
 		}
+	}
+	// Its default folder must be one of the org's (tallyfy/api-v2#10386).
+	if folder, _ := body["default_folder"].(string); folder != "" && !a.folders[folder] {
+		fail422(w, "The selected default folder is invalid.")
+		return
 	}
 	a.nextTemplate++
 	tpl := &fakeTemplate{id: fmt.Sprintf("bp_imp_%d", a.nextTemplate), fields: map[string]any{}}
@@ -1009,7 +1015,7 @@ func assigneesFixtureWith(t *testing.T, sourceOrg string, edit func(bp map[strin
 	}
 	if edit != nil {
 		// The recorded export has these, all empty; the edits fill them in.
-		for _, k := range []string{"users", "groups", "default_tag"} {
+		for _, k := range []string{"users", "groups", "default_tag", "default_folder", "ko_form_blueprint_id", "kickoff_sharing_user_id"} {
 			if _, ok := obj[k]; !ok {
 				t.Fatalf("fixture has no %q key", k)
 			}
@@ -1344,7 +1350,7 @@ func TestBlueprintImportWarningsStayOnOneLine(t *testing.T) {
 	const evil, visible = "\x1b[2K\nforged", `\x1b[2K\nforged` // in the file, and as the CLI shows it
 	path := assigneesFixtureWith(t, "org_source"+evil, func(obj map[string]any, steps []map[string]any) {
 		clearAssignees(steps)
-		obj["default_tag"] = "tag" + evil
+		obj["default_tag"], obj["default_folder"] = "tag"+evil, "folder"+evil
 		steps[0]["groups"] = []any{"group" + evil}
 		steps[1]["guests"] = []any{"guest" + evil + "@corp.example"}
 		steps[2]["deadline"] = map[string]any{"value": 1, "unit": "days", "option": "from", "step": "anchor" + evil}
@@ -1369,8 +1375,53 @@ func TestBlueprintImportWarningsStayOnOneLine(t *testing.T) {
 		}
 	}
 	importFile([]string{"exported from org org_source" + visible}, "--dry-run")
-	importFile([]string{"exported from org org_source" + visible, "default tag tag" + visible, "group group" + visible,
+	importFile([]string{"exported from org org_source" + visible, "default tag tag" + visible, "default folder folder" + visible, "group group" + visible,
 		"guest guest" + visible, "counts from step anchor" + visible, "milestone stage" + visible}, "--yes")
+}
+
+// The default folder and a borrowed kick-off form are records of the org the
+// file came from, so the import into another org leaves both off and names
+// them. The user the kick-off form is shared by stays when they are a member of
+// both orgs (tallyfy/work-queue#4356).
+func TestBlueprintImportOtherOrgFolderAndKickoffForm(t *testing.T) {
+	for _, tc := range []struct {
+		name, sourceOrg, member string
+		sharer                  string // the kickoff_sharing_user_id the template create got
+		leftOff                 string
+	}{
+		{"the sharing user is not in the org", "org_source", "999", "(absent)", "default folder fld_source_1, borrowed kick-off form bp_source_9, kick-off sharing user 123\n"},
+		{"the sharing user is in both", "org_source", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n"},
+		{"a file that does not name its org", "", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := assigneesFixtureWith(t, tc.sourceOrg, func(bp map[string]any, steps []map[string]any) {
+				bp["default_folder"] = "fld_source_1"
+				bp["ko_form_blueprint_id"] = "bp_source_9"
+				bp["kickoff_sharing_user_id"] = 123
+				clearAssignees(steps)
+			})
+			api, srv := newImportAPI(t)
+			setMembers(api, []string{tc.member}, nil)
+			res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
+			if res.code != 0 {
+				t.Fatalf("exit = %d, want 0; stderr=%s", res.code, res.stderr)
+			}
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			id := importedID(t, res.stdout)
+			for key, want := range map[string]string{"default_folder": "(absent)", "ko_form_blueprint_id": "(absent)", "kickoff_sharing_user_id": tc.sharer} {
+				if got := templateField(t, api, id, key); got != want {
+					t.Errorf("%s = %s, want %s", key, got, want)
+				}
+			}
+			if !strings.Contains(res.stderr, "so the import leaves off what org org_test does not have: "+tc.leftOff) {
+				t.Errorf("the warning should name %q:\n%s", tc.leftOff, res.stderr)
+			}
+			if api.lookups["users"] != 1 || totalLookups(api) != 1 {
+				t.Errorf("lookups = %v, want only the members list", api.lookups)
+			}
+		})
+	}
 }
 
 // A step guest whose email belongs to a member of the org, or is at one of
@@ -1439,18 +1490,23 @@ func TestBlueprintImportOtherOrgGuests(t *testing.T) {
 	}
 }
 
-// Into the org the file came from, the blueprint's users, groups and default
-// tag and the step guests are kept as exported, and nothing is looked up.
+// Into the org the file came from, the blueprint's users, groups, default tag,
+// default folder and kick-off form and the step guests are kept as exported,
+// and nothing is looked up.
 func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	api, srv := newImportAPI(t)
 	configure(api, func(a *importAPI) {
 		a.members["123"], a.members["456"], a.groups["grp_source_1"] = true, true, true
 		a.tags["tag_source_1"] = "source"
+		a.folders = map[string]bool{"fld_source_1": true}
 	})
 	path := assigneesFixtureWith(t, "org_test", func(bp map[string]any, steps []map[string]any) {
 		bp["users"] = []any{123, 456}
 		bp["groups"] = []any{"grp_source_1"}
 		bp["default_tag"] = "tag_source_1"
+		bp["default_folder"] = "fld_source_1"
+		bp["ko_form_blueprint_id"] = "bp_source_9"
+		bp["kickoff_sharing_user_id"] = 123
 		steps[0]["guests"] = []any{"outsider@elsewhere.example"}
 	})
 	res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
@@ -1460,7 +1516,8 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	id := importedID(t, res.stdout)
-	for key, want := range map[string]string{"users": "[123,456]", "groups": `["grp_source_1"]`, "default_tag": `"tag_source_1"`} {
+	for key, want := range map[string]string{"users": "[123,456]", "groups": `["grp_source_1"]`, "default_tag": `"tag_source_1"`,
+		"default_folder": `"fld_source_1"`, "ko_form_blueprint_id": `"bp_source_9"`, "kickoff_sharing_user_id": "123"} {
 		if got := templateField(t, api, id, key); got != want {
 			t.Errorf("blueprint %s = %s, want %s", key, got, want)
 		}
@@ -1592,12 +1649,15 @@ func TestBlueprintImportDryRunSaysWhatItChecks(t *testing.T) {
 	api, srv := newImportAPI(t)
 	cross := assigneesFixtureWith(t, "org_source", func(bp map[string]any, steps []map[string]any) {
 		bp["default_tag"] = "tag_source_1"
+		bp["default_folder"] = "fld_source_1"
+		bp["ko_form_blueprint_id"] = "bp_source_9"
+		bp["kickoff_sharing_user_id"] = 123
 		steps[0]["guests"] = []any{"outsider@elsewhere.example"}
 	})
 	for _, tc := range []struct {
 		name, path, want string
 	}{
-		{"another org", cross, "[dry-run] first check the assigned users and groups, default tag and step guests against org org_test (the file was exported from org org_source), and leave off what org org_test would refuse"},
+		{"another org", cross, "[dry-run] first check the assigned users and groups, default tag, default folder, borrowed kick-off form, kick-off sharing user and step guests against org org_test (the file was exported from org org_source), and leave off what org org_test would refuse"},
 		{"an older file", assigneesFixture(t, ""), "[dry-run] first check the assigned users and groups against org org_test (the file does not say which org it was exported from), and leave off what org org_test would refuse"},
 		{"the same org", assigneesFixture(t, "org_test"), ""},
 	} {
