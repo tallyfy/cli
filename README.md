@@ -71,7 +71,7 @@ tallyfy task list --process run_456
 
 ## What the CLI is for
 
-- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and kick-off fields across. Before it creates anything in another org, it leaves off what that org would refuse, and prints a warning naming each one: users and groups (on the blueprint or a step) who are not in that org, a default tag that org does not have, and step guests who are already members there or whose email is at its single sign-on company domain. Automations are not copied yet.
+- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and kick-off fields across. Before it creates anything in another org, it leaves off what that org would refuse, and prints a warning naming each one: users and groups (on the blueprint or a step) who are not in that org, a default tag that org does not have, the default folder and a borrowed kick-off form, which belong to the first org, and step guests who are already members there or whose email is at its single sign-on company domain. Automations are not copied yet.
   ```sh
   tallyfy blueprint export bp_123 --org org_sandbox > blueprints/onboarding.json
   tallyfy blueprint import blueprints/onboarding.json --org org_prod --dry-run
@@ -87,7 +87,7 @@ tallyfy task list --process run_456
   ```
   If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed.
   To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
-- **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
+- **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests, a default tag and a default folder that org would refuse are left off, with a warning.
   ```sh
   for org in $(tallyfy org list --all --output ndjson | jq -r '.id'); do
     tallyfy blueprint import standard-sop.json --org "$org"

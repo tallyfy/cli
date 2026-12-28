@@ -540,19 +540,24 @@ func withExportOrg(raw json.RawMessage, org string) json.RawMessage {
 // importChecks says what an import must check against the org it imports
 // into before it creates anything. api-v2 answers 422 to a blueprint or step
 // naming a user or group the org does not have (org_user, org_group), to a
-// default tag the org does not have (CreateChecklistRequest), and to a step
-// guest the org would not take as a guest (ValidGuestEmail). Into the org the
-// file was exported from, everything is kept as exported and nothing is
-// checked (owner decision, tallyfy/work-queue#4280). A file that does not say
-// where it came from is checked.
+// default tag or default folder the org does not have (CreateChecklistRequest),
+// and to a step guest the org would not take as a guest (ValidGuestEmail).
+// Into the org the file was exported from, everything is kept as exported and
+// nothing is checked (owner decision, tallyfy/work-queue#4280). A file that
+// does not say where it came from is checked.
 type importChecks struct {
 	users  bool // the blueprint or a step names users
 	groups bool // the blueprint or a step names groups
 	tag    bool // the blueprint has a default tag
+	folder bool // the blueprint has a default folder
+	form   bool // the blueprint borrows the kick-off form of another blueprint
+	sharer bool // the blueprint names the user its kick-off form is shared by
 	guests bool // a step has guests
 }
 
-func (c importChecks) needed() bool { return c.users || c.groups || c.tag || c.guests }
+func (c importChecks) needed() bool {
+	return c.users || c.groups || c.tag || c.folder || c.form || c.sharer || c.guests
+}
 
 // describe names what will be checked, for the dry run.
 func (c importChecks) describe() string {
@@ -567,6 +572,15 @@ func (c importChecks) describe() string {
 	}
 	if c.tag {
 		parts = append(parts, "default tag")
+	}
+	if c.folder {
+		parts = append(parts, "default folder")
+	}
+	if c.form {
+		parts = append(parts, "borrowed kick-off form")
+	}
+	if c.sharer {
+		parts = append(parts, "kick-off sharing user")
 	}
 	if c.guests {
 		parts = append(parts, "step guests")
@@ -585,6 +599,9 @@ func (p *importPlan) checks(org string) importChecks {
 	c.users = len(stepIDs(p.template["users"])) > 0
 	c.groups = len(stepIDs(p.template["groups"])) > 0
 	c.tag = idKey(p.template["default_tag"]) != ""
+	c.folder = idKey(p.template["default_folder"]) != ""
+	c.form = idKey(p.template["ko_form_blueprint_id"]) != ""
+	c.sharer = idKey(p.template["kickoff_sharing_user_id"]) != ""
 	for _, s := range p.steps {
 		c.users = c.users || len(stepIDs(s.body["assignees"])) > 0
 		c.groups = c.groups || len(stepIDs(s.body["groups"])) > 0
@@ -649,7 +666,7 @@ type targetOrg struct {
 // the org's groups, and the default_tag rule any tag of the org.
 func readTargetOrg(cctx context.Context, ctx *Context, org string, c importChecks) (*targetOrg, error) {
 	t := &targetOrg{}
-	if c.users || c.guests {
+	if c.users || c.sharer || c.guests {
 		us, _, err := ctx.API.ListUsers(cctx, org, tallyfy.ListOptions{All: true})
 		if err != nil {
 			return nil, err
@@ -741,6 +758,10 @@ func leaveOffRefused(ctx *Context, plan *importPlan, org string, t *targetOrg) {
 		ctx.warnf("%s, so the import leaves off the default tag %s, which is not in org %s",
 			plan.sourceDescription(), tag, org)
 	}
+	if dropped := dropForeignRecords(plan, t.users); len(dropped) > 0 {
+		ctx.warnf("%s, so the import leaves off what org %s does not have: %s",
+			plan.sourceDescription(), org, strings.Join(dropped, ", "))
+	}
 	if dropped := dropRefusedGuests(plan, t); len(dropped) > 0 {
 		ctx.warnf("%s, so the import leaves off %d guest(s) that org %s would refuse: %s",
 			plan.sourceDescription(), len(dropped), org, strings.Join(dropped, ", "))
@@ -797,6 +818,29 @@ func dropMissingDefaultTag(plan *importPlan, tags map[string]bool) string {
 	}
 	delete(plan.template, "default_tag")
 	return id
+}
+
+// dropForeignRecords removes the default folder and the borrowed kick-off form,
+// which only the org they were exported from has, and the user the kick-off
+// form is shared by when that user is not in the target org. It names each one.
+func dropForeignRecords(plan *importPlan, users map[string]bool) []string {
+	var dropped []string
+	for _, f := range []struct {
+		key, what string
+		inTarget  map[string]bool
+	}{
+		{"default_folder", "default folder", nil},
+		{"ko_form_blueprint_id", "borrowed kick-off form", nil},
+		{"kickoff_sharing_user_id", "kick-off sharing user", users},
+	} {
+		id := idKey(plan.template[f.key])
+		if id == "" || f.inTarget[id] {
+			continue
+		}
+		delete(plan.template, f.key)
+		dropped = append(dropped, f.what+" "+id)
+	}
+	return dropped
 }
 
 // dropRefusedGuests removes from every step the guests the target org would

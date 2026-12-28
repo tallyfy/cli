@@ -370,6 +370,9 @@ for each kind naming every one it left off:
   - users and groups assigned to the blueprint or to a step that are not
     members or groups of that org
   - the blueprint's default tag, when that org does not have it
+  - the blueprint's default folder and a kick-off form it borrows from another
+    blueprint, which belong to the org the file came from, and the user its
+    kick-off form is shared by, when that user is not a member of that org
   - step guests whose email belongs to a member of that org, or is at a
     company domain of that org while it has single sign-on turned on
 So a promotion into another org does not stop part way on any of these. Two
