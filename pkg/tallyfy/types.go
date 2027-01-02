@@ -179,6 +179,7 @@ type Task struct {
 	StepID      *string         `json:"step_id"`
 	Deadline    *string         `json:"deadline"`
 	CompletedAt *string         `json:"completed_at"`
+	ArchivedAt  *string         `json:"archived_at"` // set when the task was deleted or its process archived
 	Owners      json.RawMessage `json:"owners,omitempty"`
 	TaskType    string          `json:"task_type"`
 	CreatedAt   string          `json:"created_at"`
