@@ -122,7 +122,7 @@ func (p *importPlan) toCheck(org string) []string {
 	var lines []string
 	title, formTitle := idKey(p.template["title"]), idKey(p.template["kickoff_title"])
 	if p.exported && p.notInFile == nil && formTitle != "" && formTitle != title {
-		lines = append(lines, fmt.Sprintf("the kick-off form gets the title %q, and the blueprint gets %q. A file from version 0.1.6 or earlier can hold an old copy of the blueprint's title there. When the form should have the title of the blueprint, take kickoff_title out of the file", formTitle, title))
+		lines = append(lines, fmt.Sprintf("the kick-off form gets the title %q, and the blueprint gets %q. This file has no count of what it leaves out. Files from version 0.1.6 or earlier have none, and they can hold an old copy of the blueprint's title there. When the form should have the title of the blueprint, take kickoff_title out of the file", formTitle, title))
 	}
 	if user := idKey(p.template["kickoff_sharing_user_id"]); user != "" {
 		lines = append(lines, fmt.Sprintf("the file names user %s as the member who shares the public kick-off form, and the import does not check that this is a member of org %s. When it is not, the form runs as the owner of the new blueprint, so choose the member in Tallyfy", user, org))

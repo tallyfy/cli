@@ -428,8 +428,10 @@ The import also warns about
     limits on who can use it
   - settings that work from the moment of the import: webhook addresses, the
     public library and the public kick-off form
-  - a kick-off title that differs from the blueprint's title, in a file from
-    version 0.1.6 or earlier, because it can be an old copy of that title
+  - a kick-off title that differs from the blueprint's title, when the file has no
+    count of what it leaves out. Files from version 0.1.6 or earlier have none, and
+    they can hold an old copy of the blueprint's title there. A later export that
+    could not make the count has none either
 
 When the original was published, the import publishes the new blueprint too. That
 needs the permission Blueprint(publish). When it cannot be published, the import says

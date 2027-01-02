@@ -121,7 +121,7 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 | 1 | Generic error |
 | 2 | Usage or bad flags, or a project value that waits for `tallyfy trust` |
 | 3 | Authentication error |
-| 4 | Blocked by a permission rule, by a limit in the managed settings that cannot be read, or because `tallyfy api` cannot read a request in full |
+| 4 | Blocked by a permission rule, by a limit in the managed settings that cannot be read, or because a `tallyfy api` request names an organization other than the managed `auth.forceOrg` or cannot be read in full |
 | 5 | Not found |
 | 6 | Rate-limited after retries |
 | 7 | Validation error, or an import that needs a blueprint or a list the organization does not have |
@@ -156,7 +156,7 @@ An organization can set rules for everyone who uses a computer, in its managed s
 - A deny rule there blocks, and an ask rule there asks, also when your own settings allow the command. Only an allow rule in the managed settings answers a managed ask rule.
 - With `permissions.allowManagedRulesOnly`, only the allow rules there count. A command that none of them matches is refused. That includes commands that only read, and commands that an ask rule there names.
 - If a limit there cannot be read, such as a deny rule or the whole file, the commands that rules cover stop with exit code 4. The message names the file. `tallyfy doctor`, `config` and `update` still run. A key in `permissions` or `auth` there that this version does not know gets a warning.
-- `auth.forceOrg` is the one organization that commands can act in. For `tallyfy api` it covers the path of the request, and the fields `tenant`, `org` and `organization_id` at every level of its query and of its JSON body.
+- `auth.forceOrg` is the one organization that commands can act in. For `tallyfy api` it covers the path of the request, and the fields `tenant`, `org` and `organization_id` at every level of its query and of its JSON body. A request that names another organization is refused with exit code 4.
 - `auth.apiKeyHelper` supplies the API token, and `update.channel` is the channel that `tallyfy update` uses. `telemetry.enabled` and `update.autoUpdate` turn usage telemetry and the daily check for a new version on or off.
 
 Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
@@ -205,7 +205,7 @@ tallyfy update --check
 tallyfy update
 ```
 
-At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing. An install that Homebrew manages is sent to `brew upgrade`, also with `--dry-run`.
+At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing. An install that Homebrew manages is sent to `brew upgrade`, in the daily message too, and also with `--check` and `--dry-run`.
 
 (If you installed via Homebrew, use `brew upgrade tallyfy/tap/tallyfy` instead.)
 
