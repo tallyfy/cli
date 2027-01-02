@@ -223,15 +223,50 @@ const wantJSONFragment = `{
   }
 }`
 
-func TestSnippetClaudeDesktopAndCursor(t *testing.T) {
-	for _, client := range []string{"claude-desktop", "cursor"} {
-		got, _, err := Snippet("linux", client, "tallyfy", DefaultTallyfyServer)
-		if err != nil {
-			t.Fatal(err)
+func TestSnippetCursor(t *testing.T) {
+	got, note, err := Snippet("linux", "cursor", "tallyfy", DefaultTallyfyServer)
+	if err != nil || note != "" {
+		t.Fatalf("note = %q, err = %v, want none", note, err)
+	}
+	if got != wantJSONFragment {
+		t.Errorf("cursor snippet:\n%s\nwant:\n%s", got, wantJSONFragment)
+	}
+}
+
+// Claude Desktop takes a server on the web by its address, in its own settings. Its
+// config file is for a server that runs on your computer.
+func TestSnippetClaudeDesktop(t *testing.T) {
+	got, note, err := Snippet("linux", "claude-desktop", "tallyfy", DefaultTallyfyServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != DefaultTallyfyServer.URL || !strings.Contains(note, "connector") {
+		t.Errorf("snippet = %q with the note %q, want the address alone and how to add it", got, note)
+	}
+	got, note, err = Snippet("linux", "claude-desktop", "local", Server{Type: "stdio", Cmd: "npx"})
+	if err != nil || note != "" || !strings.Contains(got, `"command": "npx"`) {
+		t.Errorf("stdio snippet = %q with the note %q (%v), want a config block", got, note, err)
+	}
+}
+
+// An entry written by hand can leave the type out. One with a command runs on the
+// computer, and one with an address is on the web.
+func TestSnippetWithoutAType(t *testing.T) {
+	local, web := Server{Cmd: "npx", Args: []string{"my-mcp"}}, Server{URL: "https://x.test"}
+	for _, client := range SupportedClients {
+		for _, pair := range [][2]Server{
+			{local, {Type: "stdio", Cmd: local.Cmd, Args: local.Args}},
+			{web, {Type: "http", URL: web.URL}},
+		} {
+			got, gotNote, err := Snippet("linux", client, "x", pair[0])
+			want, wantNote, _ := Snippet("linux", client, "x", pair[1])
+			if err != nil || got != want || gotNote != wantNote {
+				t.Errorf("%s, %+v: snippet = %q with the note %q (%v), want the same as with its type: %q with %q", client, pair[0], got, gotNote, err, want, wantNote)
+			}
 		}
-		if got != wantJSONFragment {
-			t.Errorf("%s snippet:\n%s\nwant:\n%s", client, got, wantJSONFragment)
-		}
+	}
+	if got, note, _ := Snippet("linux", "claude-desktop", "x", local); !strings.Contains(got, `"command": "npx"`) || note != "" {
+		t.Errorf("Claude Desktop, a server with a command: %q with the note %q, want a config block", got, note)
 	}
 }
 

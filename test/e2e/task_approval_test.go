@@ -85,6 +85,26 @@ func TestTaskWaitReadsTheApprovalAnswer(t *testing.T) {
 	}
 }
 
+// The list has two tasks with one title, one with an archived time beside one without, in
+// a process that is not archived. The test pins what version 0.1.6 does: task wait takes
+// the first one. Issue #42 decides the rule.
+func TestTaskWaitTakesTheFirstMatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if authorized(w, r) {
+			writeJSON(w, 200, `{"data":[
+				{"id":"task_first","title":"VP sign-off","status":"completed","task_type":"approval","is_approved":true,"archived_at":"2026-12-01T10:00:00Z"},
+				{"id":"task_second","title":"VP sign-off","status":"in-progress","task_type":"approval","archived_at":null}]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	for sel, want := range map[string]int{"VP sign-off": 0, "task_first": 0, "task_second": 1} {
+		res := run(t, srv.URL, "", "task", "wait", "--process", "run_gate", "--task", sel, "--timeout", "0s")
+		if res.code != want || strings.Contains(res.stdout, "task_first") != (want == 0) {
+			t.Errorf("%s: exit = %d, want %d; stdout=%s stderr=%s", sel, res.code, want, res.stdout, res.stderr)
+		}
+	}
+}
+
 // A rejection still writes the task to stdout, so a script can read it.
 func TestTaskWaitPrintsTheRejectedTask(t *testing.T) {
 	srv := newGateAPI(t)

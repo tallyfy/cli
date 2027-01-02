@@ -139,6 +139,22 @@ func TestCheckLatestChannelPicksHighestSemverIncludingPrereleases(t *testing.T) 
 	}
 }
 
+// Homebrew has no prerelease, so the check looks at the stable releases there.
+func TestCheckUnderHomebrew(t *testing.T) {
+	fakeExecutable(t, "/opt/homebrew/Cellar/tallyfy/0.1.0/bin/tallyfy")
+	githubStub(t, stubRelease("v0.2.0", false, false, true), []map[string]any{stubRelease("v0.3.0-rc.1", false, true, true)}, nil)
+	res, err := Check(context.Background(), "0.1.0", ChannelLatest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Latest != "v0.2.0" || res.Channel != "stable" {
+		t.Errorf("got %s on the %s channel, want v0.2.0 on stable", res.Latest, res.Channel)
+	}
+	if _, err := Check(context.Background(), "0.1.0", "nightly"); err == nil {
+		t.Error("an unknown channel was accepted")
+	}
+}
+
 func TestCheckLatestChannelNoReleases(t *testing.T) {
 	githubStub(t, nil, []map[string]any{}, nil)
 	if _, err := Check(context.Background(), "0.1.0", ChannelLatest); err == nil {

@@ -12,28 +12,23 @@ import (
 
 // Kick-off ("prerun") field resolution and value encoding.
 //
-// Two api-v2 rules drive everything here, and getting either wrong loses data
+// Two rules of the API drive everything here, and getting either wrong loses data
 // silently rather than loudly:
 //
 //  1. The launch body's "prerun" object is keyed by each field's timeline_id.
-//     RunRequestValidator::validatePrerun looks every supplied key up with
-//     allKickOffFields()->firstWhere('timeline_id', $key) and `continue`s past
-//     a miss, so a key that is a label or an alias is DROPPED without error -
-//     and a required field then 422s with "<label> is required". So a human
-//     name has to be resolved to the field's id before the request is sent.
+//     The API looks every supplied key up by timeline_id alone and skips a key
+//     it does not find, so a key that is a label or an alias is DROPPED without
+//     error - and a required field then 422s with "<label> is required". So a
+//     human name has to be resolved to the field's id before the request is
+//     sent.
 //
-//  2. Values are shape-checked per field type by FormValuesValidator. A
-//     dropdown needs a {id, text} object whose text matches its option
-//     exactly, a radio needs that same text as a bare scalar, a multiselect
-//     needs a list of {id, text}, and a table needs one entry per column.
-//     Sending a bare string where an object is required fails validation.
+//  2. The API checks the shape of each value by field type. A dropdown needs
+//     a {id, text} object whose text matches its option exactly, a radio
+//     needs that same text as a bare scalar, a multiselect needs a list of
+//     {id, text}, and a table needs one entry per column. Sending a bare
+//     string where an object is required fails validation.
 //
-//     A file field was the exception that bit hardest: when this encoder was
-//     written FormValuesValidator had NO file arm, so a wrong shape was not
-//     caught at all - it reached Task::updateCaptureValues, which foreachs the
-//     value, and a bare string became a 500 rather than a 422. api-v2 has since
-//     grown one (FormValuesValidator.php:124-158, commit ad5787b92), so that is
-//     now a clean 422; the shape this encoder already sent satisfies it. See
+//     A file field needs a list of file objects, never a bare string. See
 //     encodeKickoffFile.
 
 // kickoffMatchRank ranks how a user-supplied key matched a field. Lower is a
@@ -206,34 +201,23 @@ func encodePrerun(resolved map[string]tallyfy.KickoffField, values map[string]st
 type kickoffOmitted struct{}
 
 // Kick-off text/textarea length caps, the ONE place these two numbers are
-// spelled out. They mirror api-v2's FORM_TEXT_LENGTH and FORM_TEXTAREA_LENGTH
-// (api-v2 app/Helpers/constants.php:102-103, values 200 and 30000).
+// spelled out. They are the API's own limits.
 //
-// The unit is BYTES, not runes, and that was verified rather than assumed:
-// FormValuesValidator enforces both caps with PHP's raw strlen() -
-// app/Http/Requests/Captures/FormValuesValidator.php:59-62 (text) and :75-78
-// (textarea) - not a wrapped Laravel `max:`/`mb_strlen` rule, so there is no
-// mbstring involvement to make it multi-byte-aware. strlen() has counted
-// bytes unconditionally since PHP 8.0 removed mbstring.func_overload, the
-// only setting that ever changed that, and api-v2 requires PHP ^8.4
-// (composer.json), so this is not environment-dependent.
-//
-// Matching it with len() below rather than utf8.RuneCountInString() is the
-// choice that cannot reject a value api-v2 would accept: counting runes
+// The unit is BYTES, not runes, because that is how the API counts both. So
+// len() below is right and utf8.RuneCountInString() is not: counting runes
 // would let a multi-byte value (e.g. 200 three-byte characters, 600 bytes)
-// pass here and then 422 from the server - the exact round trip this issue
-// exists to remove, worse in bulk mode where earlier rows already launched.
-// Counting bytes instead means the CLI's decision matches the server's
-// exactly, in both directions.
+// pass here and then 422 from the server, which is worse in bulk mode, where
+// earlier rows have already launched. Counting bytes makes the CLI's decision
+// the same as the server's, in both directions.
 const (
 	kickoffTextMaxBytes     = 200
 	kickoffTextareaMaxBytes = 30000
 )
 
 // kickoffLengthCap returns the byte cap for a field type and whether that
-// type is capped at all. Only text and textarea are capped, matching
-// FormValuesValidator - every other type either has no free-text shape or is
-// already shape-checked elsewhere in this file.
+// type is capped at all. Only text and textarea are capped, as in the API -
+// every other type either has no free-text shape or is already shape-checked
+// elsewhere in this file.
 func kickoffLengthCap(fieldType string) (limit int, capped bool) {
 	switch fieldType {
 	case "text":
@@ -244,7 +228,7 @@ func kickoffLengthCap(fieldType string) (limit int, capped bool) {
 	return 0, false
 }
 
-// checkKickoffLength rejects a text/textarea value api-v2 would 422. raw is
+// checkKickoffLength rejects a text/textarea value the API would 422. raw is
 // checked un-trimmed and as the caller received it: that is exactly what the
 // text/textarea case below sends on the wire, since neither type transforms
 // its value. (An all-whitespace raw never reaches this - the blank-value
@@ -263,25 +247,22 @@ func checkKickoffLength(f tallyfy.KickoffField, raw string) error {
 }
 
 // encodeKickoffValue converts a raw CLI/CSV string into the JSON value shape
-// FormValuesValidator requires for the field's type. members maps a lowercased
-// email to that member's id and is consulted only for assignees_form fields.
+// the API requires for the field's type. members maps a lowercased email to
+// that member's id and is consulted only for assignees_form fields.
 func encodeKickoffValue(f tallyfy.KickoffField, raw string, members map[string]json.Number) (any, error) {
 	if strings.TrimSpace(raw) == "" {
 		// An empty cell clears the field, and a required field still fails its
-		// own required check (RunRequestValidator::preRunValueIsBlank treats a
-		// missing key as blank), so pass the empty scalar straight through
-		// rather than inventing an empty object or list.
+		// own required check (the API treats a missing key as blank), so pass the
+		// empty scalar straight through rather than inventing an empty object or
+		// list.
 		//
-		// That holds for nine of the ten field types but NOT for table. The
-		// table arm of FormValuesValidator (api-v2
-		// app/Http/Requests/Captures/FormValuesValidator.php:96-104) is the only
-		// one with no empty($values) early-break, so it reaches
-		// `! is_array($values)` with "" and 422s "Invalid table field". An empty
-		// list is no better - it then fails the
-		// `count($values) !== count($capture->columns)` check on the very next
-		// line. The one shape api-v2 accepts for "no table value" is the key not
-		// being sent at all, which also turns a required table field into a
-		// clean "<label> is required" instead of a shape error.
+		// That holds for nine of the ten field types but NOT for table. A table
+		// field is the one type whose shape the API checks even when the value is
+		// empty, so "" answers 422 "Invalid table field". An empty list is no
+		// better: it has no entry per column and fails the check after it. The one
+		// shape the API accepts for "no table value" is the key not being sent at
+		// all, which also turns a required table field into a clean "<label> is
+		// required" instead of a shape error.
 		//
 		// This matters most in bulk mode, where a CSV with a sparse table column
 		// otherwise fails every row that leaves the cell blank.
@@ -299,13 +280,11 @@ func encodeKickoffValue(f tallyfy.KickoffField, raw string, members map[string]j
 		return kickoffOptionValue(opt, false), nil
 
 	case "multiselect":
-		// Only the chosen options are sent, each flagged selected, matching
-		// the Zapier connector. The flag is load-bearing beyond validation:
-		// VariableReplacement::replaceVariableForMultiSelect renders only
-		// options where `selected` is truthy, so a value without it stores
-		// fine and then renders as nothing wherever the field is used as a
-		// variable. (Dropdown needs no flag - replaceVariableForDropdown
-		// reads `text` directly.)
+		// Only the chosen options are sent, each flagged selected. The flag is
+		// load-bearing beyond validation: where the field is used as a variable,
+		// the API renders only the options whose `selected` is true, so a value
+		// without it stores fine and then renders as nothing. (Dropdown needs no
+		// flag, because its `text` is rendered directly.)
 		parts := splitKickoffList(raw)
 		out := make([]map[string]any, 0, len(parts))
 		for _, p := range parts {
@@ -318,9 +297,9 @@ func encodeKickoffValue(f tallyfy.KickoffField, raw string, members map[string]j
 		return out, nil
 
 	case "radio":
-		// Asymmetric with dropdown by design: FormValuesValidator checks a
-		// radio with in_array($values, $id_text_array), so it wants the
-		// option's text as a bare scalar, not the {id, text} object.
+		// Asymmetric with dropdown by design: the API compares a radio value with
+		// the option texts, so it wants the option's text as a bare scalar, not
+		// the {id, text} object.
 		opt, err := matchKickoffOption(f, raw)
 		if err != nil {
 			return nil, err
@@ -346,47 +325,30 @@ func encodeKickoffValue(f tallyfy.KickoffField, raw string, members map[string]j
 		return encodeKickoffAssignees(f, raw, members)
 	}
 	// email, date and any type added later go through as the scalar the user
-	// typed, with no length cap. api-v2's full set is text, textarea, radio,
-	// dropdown, multiselect, date, email, file, table, assignees_form
-	// (BaseCapture::$field_types); text and textarea are capped above, and
-	// every other non-scalar type is handled above too.
+	// typed, with no length cap. The API's full set is text, textarea, radio,
+	// dropdown, multiselect, date, email, file, table, assignees_form; text and
+	// textarea are capped above, and every other non-scalar type is handled
+	// above too.
 	return raw, nil
 }
 
 // encodeKickoffFile builds the list-of-objects shape a file field requires.
 //
-// This is not cosmetic. When this was written nothing validated a file value on
-// the way in - FormValuesValidator had no `file` arm at all - so a wrong shape
-// was not rejected with a clean 422, it reached storage and threw. Task::
-// updateCaptureValues does `foreach ($payload as $item)` over the value, so
-// the URL a user naturally types was a hard 500 ("foreach() argument must be
-// of type array|object, string given"), and RunsRepository::captureRunValue
-// foreachs the same value again on the prerun path.
+// The API refuses anything but a list of file objects, so the URL a user
+// naturally types has to be wrapped before it is sent. Each object carries:
 //
-// api-v2 added the missing arm on 2026-07-23 (FormValuesValidator.php:124-158,
-// commit ad5787b92), so a bare string is now a clean 422 instead. That does not
-// make this encoder optional - it is what turns a 422 into a working launch -
-// and the arm additionally requires `source` to be one of ASSET_SOURCES
-// ('local', 'url'), which the object below already satisfies.
+//   - filename, which is what exports, rules and the rendered value show. A
+//     `name` key is read nowhere.
+//   - url, which the API expands into full_url on store.
+//   - source, which marks the file as referenced by URL rather than uploaded.
 //
-// The object mirrors the two shipped connectors (middleware processFieldValue,
-// migrator prerun_encoder) and api-v2's own Swagger for form_value:
-//
-//   - filename is what every consumer reads - exports (RunsRepository),
-//     rule evaluation (CaptureTypeFactory plucks it), and rendering
-//     (replaceVariableForFile, is_image). A `name` key is read nowhere.
-//   - url is what api-v2 expands into full_url on store.
-//   - source marks the file as referenced by URL rather than uploaded; it
-//     gates the file-updated-activity event in Task::updateCaptureValues.
-//
-// api-v2 adds full_url and uploaded_at itself, so neither is sent.
+// The API adds full_url and uploaded_at itself, so neither is sent.
 func encodeKickoffFile(f tallyfy.KickoffField, raw string) (any, error) {
 	trimmed := strings.TrimSpace(raw)
 
 	// A JSON array or object is taken as already being in the API's shape, so
 	// a value read out of an export can be launched straight back in. Each
-	// entry is still checked, because a list of bare strings would reach the
-	// same foreach and fail on Arr::has() instead.
+	// entry is still checked, because the API refuses a list of bare strings.
 	if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
 		return encodeKickoffFileJSON(f, trimmed)
 	}
@@ -415,7 +377,7 @@ func encodeKickoffFileJSON(f tallyfy.KickoffField, trimmed string) (any, error) 
 		if err := checkKickoffFileObject(f, obj); err != nil {
 			return nil, err
 		}
-		// Always a list: the API foreachs this value.
+		// Always a list: the API takes nothing else.
 		return []map[string]json.RawMessage{obj}, nil
 	}
 
@@ -461,10 +423,9 @@ func firstJSONByte(b json.RawMessage) byte {
 	return 0
 }
 
-// checkKickoffFileObject rejects a file object api-v2 could not use. url is
-// what becomes full_url; an already-enriched object carrying full_url is
-// passed through untouched by Task::updateCaptureValues, so either key alone
-// is enough.
+// checkKickoffFileObject rejects a file object the API could not use. url is
+// what becomes full_url; an object that already carries full_url is stored as
+// it is, so either key alone is enough.
 func checkKickoffFileObject(f tallyfy.KickoffField, obj map[string]json.RawMessage) error {
 	if _, ok := obj["url"]; ok {
 		return nil
@@ -476,7 +437,7 @@ func checkKickoffFileObject(f tallyfy.KickoffField, obj map[string]json.RawMessa
 		"kick-off field %q (file) needs a %q on every file object", kickoffFieldName(f), "url")}
 }
 
-// kickoffFileValue wraps one URL in the object api-v2 stores.
+// kickoffFileValue wraps one URL in the object the API stores.
 func kickoffFileValue(url string) map[string]any {
 	return map[string]any{
 		"filename": kickoffFileName(url),
@@ -485,11 +446,10 @@ func kickoffFileValue(url string) map[string]any {
 	}
 }
 
-// kickoffFileName is the last path segment of a URL, matching the connectors'
-// value.split('/').pop(). Deliberately stricter than they are in one respect:
-// a query string or fragment is trimmed first, so a signed URL yields
-// "report.pdf" rather than "report.pdf?X-Amz-Signature=...". That name is what
-// users see wherever the field is rendered or exported.
+// kickoffFileName is the last path segment of a URL. A query string or
+// fragment is trimmed first, so a signed URL yields "report.pdf" rather than
+// "report.pdf?X-Amz-Signature=...". That name is what users see wherever the
+// field is rendered or exported.
 func kickoffFileName(url string) string {
 	s := url
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
@@ -505,7 +465,7 @@ func kickoffFileName(url string) string {
 	return s
 }
 
-// kickoffOptionValue is the {id, text} pair api-v2 requires for dropdown and
+// kickoffOptionValue is the {id, text} pair the API requires for dropdown and
 // multiselect values: both keys must be present and text must equal the
 // option's own text exactly. selected adds the flag multiselect rendering
 // depends on.
@@ -543,21 +503,17 @@ func kickoffOptionID(o tallyfy.KickoffOption) string {
 //
 // Three passes, in this order: exact text, case-insensitive text, then id. The
 // id pass runs last on purpose. Where one option's id happens to equal a
-// DIFFERENT option's text the tools disagree about what should win, so putting
-// both text passes first means an unambiguous text match always decides and the
-// collision is never reached. That sidesteps the disagreement rather than
-// settling it (tracked as a cross-tool question in tallyfy/middleware).
+// DIFFERENT option's text it is not clear which one was meant, so putting
+// both text passes first means an unambiguous text match always decides.
 //
-// Both sides of every text comparison are trimmed, matching what the five
-// connectors do (String(a).trim().toLowerCase() === String(b).trim().toLowerCase()).
-// Trimming only the user's input, as this did until 2026-08-13, made an option
-// whose stored text carries surrounding whitespace - which the web UI happily
-// saves - impossible to select by any value at all.
+// Both sides of every text comparison are trimmed. Trimming only the user's
+// input would make an option whose stored text carries surrounding whitespace -
+// which the web UI happily saves - impossible to select by any value at all.
 //
 // The trim is for COMPARISON ONLY. The option is returned untouched, so
 // kickoffOptionValue still sends the option's own text exactly as the blueprint
-// stores it, whitespace and all, which is what FormValuesValidator checks
-// against. The caller's raw input is never what goes on the wire.
+// stores it, whitespace and all, which is what the API checks against. The
+// caller's raw input is never what goes on the wire.
 func matchKickoffOption(f tallyfy.KickoffField, raw string) (tallyfy.KickoffOption, error) {
 	raw = strings.TrimSpace(raw)
 	for _, o := range f.Options {
@@ -608,7 +564,7 @@ func splitKickoffList(raw string) []string {
 	return out
 }
 
-// encodeKickoffTable passes a table value through as JSON. api-v2 requires an
+// encodeKickoffTable passes a table value through as JSON. The API requires an
 // array holding exactly one entry per defined column.
 func encodeKickoffTable(f tallyfy.KickoffField, raw string) (any, error) {
 	var rows []any
@@ -624,11 +580,10 @@ func encodeKickoffTable(f tallyfy.KickoffField, raw string) (any, error) {
 	return rows, nil
 }
 
-// encodeKickoffAssignees builds the {users, guests, groups} object api-v2
+// encodeKickoffAssignees builds the {users, guests, groups} object the API
 // requires. A JSON object passes through (after a key check); otherwise the
 // value is read as a comma-separated email list and each address is classified
-// as an org member (users) or an outsider (guests), mirroring the Zapier
-// connector's processFieldValue / transformAssigneesFormValue.
+// as an org member (users) or an outsider (guests).
 func encodeKickoffAssignees(f tallyfy.KickoffField, raw string, members map[string]json.Number) (any, error) {
 	if trimmed := strings.TrimSpace(raw); strings.HasPrefix(trimmed, "{") {
 		var obj map[string]json.RawMessage

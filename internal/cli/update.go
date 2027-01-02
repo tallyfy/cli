@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/config"
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/internal/update"
 	"github.com/tallyfy/cli/internal/version"
 )
@@ -21,15 +22,20 @@ func init() {
   tallyfy update           # update to the latest release on your channel
   tallyfy update --check   # report whether an update is available, install nothing
 
+With --dry-run the command names the newest version on your channel, and installs
+nothing.
+
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
-directed to ` + "`brew upgrade`" + ` instead.
+directed to ` + "`brew upgrade`" + ` instead, also with --check and --dry-run.
+Homebrew gets no prerelease, so the command looks at the stable channel there.
 
 Your organization's managed settings can limit the versions you may run. This
 command starts outside those limits too. It looks at the newest release, or at
 your own version when no release is newer. When that version is outside the
 limits, the command installs nothing, names the limits and stops with exit code 1.
-With --check it only names them, and counts no update.`,
+With --check it only names them, and counts no update. When the managed settings
+set update.channel, --channel cannot name another one.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				ctx, err := NewContext(cmd, false)
@@ -37,7 +43,10 @@ With --check it only names them, and counts no update.`,
 					return err
 				}
 				channel := update.Channel(ctx.Cfg.UpdateChannel)
-				if flag, _ := cmd.Flags().GetString("channel"); flag != "" {
+				if flag, _ := cmd.Flags().GetString("channel"); flag != "" && flag != ctx.Cfg.UpdateChannel {
+					if file := ctx.Cfg.ManagedFile("update.channel"); file != "" {
+						return &UsageError{Msg: fmt.Sprintf("your organization's managed settings set update.channel to %s in %s, so leave out --channel", channel, output.Printable(file))}
+					}
 					channel = update.Channel(flag)
 				}
 
@@ -70,8 +79,19 @@ With --check it only names them, and counts no update.`,
 					return report()
 				}
 				if checkOnly {
-					ctx.Infof("update available: %s -> %s (run `tallyfy update`)\n", res.Current, res.Latest)
+					ctx.Infof("update available: %s -> %s (run `%s`)\n", res.Current, res.Latest, update.Command())
 					return report()
+				}
+				if ctx.DryRun {
+					// The same refusal as without --dry-run.
+					if _, err := update.Target(); err != nil {
+						return err
+					}
+					if ctx.OutputMode != output.ModeTable {
+						return report()
+					}
+					ctx.DryRunf("install tallyfy %s in place of %s, from the %s channel", res.Latest, res.Current, res.Channel)
+					return nil
 				}
 				ctx.Infof("updating tallyfy %s -> %s...\n", res.Current, res.Latest)
 				if err := update.Apply(cmd.Context(), res, Stderr); err != nil {

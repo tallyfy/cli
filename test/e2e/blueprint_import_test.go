@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,29 +18,28 @@ import (
 
 // testdata/blueprint-export-milestone.json is GET .../checklists/{id}
 // ?with=steps,automated_actions,stages recorded from the staging API on
-// 2026-10-24 (tallyfy/work-queue#4261), the "data" object only, which is what
-// `blueprint export` writes. The template has 3 steps, one milestone holding
-// steps 1 and 2, a text field on step 1, a dropdown on step 2, and step 2's
-// deadline counting from step 1. The org id, host and user id are replaced.
+// 2026-10-24, the "data" object only, which is what `blueprint export` writes.
+// The template has 3 steps, one milestone holding steps 1 and 2, a text field
+// on step 1, a dropdown on step 2, and step 2's deadline counting from step 1.
+// The org id, host and user id are replaced.
 const importSource = "b851740ee140cbd4b8bf08797994670d"
 
-// importAPI is a small in-memory stand-in for the api-v2 routes an export
-// then import round trip touches. Each rule below mirrors api-v2 code:
+// importAPI is a small in-memory stand-in for the API routes an export
+// then import round trip touches. Each rule below is a rule of the API:
 //
 //   - POST checklists keeps template fields only and ignores "steps" and
-//     "stages" (Checklist::build, Arr::only on $fillableFields), and drops a
-//     kick-off field that carries an id (measured on staging);
+//     "stages", and drops a kick-off field that carries an id (measured on
+//     staging);
 //   - POST checklists/{id}/steps appends the step last, whatever position the
-//     body says (StepBuilder::buildBasicStep), needs a title and the template's
-//     id as checklist_id (CreateStepRequest), skips a capture whose id is not
-//     already on the step (CaptureRepository::sync; measured on staging: a
-//     new step sent an existing field's id got no field), and refuses a deadline
-//     whose anchor step does not exist (StepDeadlineDependencies);
-//     and answers 422 to a present null for a typed field (measured);
-//   - POST stages needs title, subject_id, subject_type and position
-//     (CreateStageRequest) and answers the id as a string (StageTransformer);
-//   - PUT .../link-stage needs an integer stage_id of the same template
-//     (AddStageStepRequest); PUT .../steps/{id} needs a title (UpdateStepRequest).
+//     body says, needs a title and the template's id as checklist_id, skips a
+//     capture whose id is not already on the step (measured on staging: a
+//     new step sent an existing field's id got no field), refuses a deadline
+//     whose anchor step does not exist, and answers 422 to a present null for
+//     a typed field (measured);
+//   - POST stages needs title, subject_id, subject_type and position and
+//     answers the id as a string;
+//   - PUT .../link-stage needs an integer stage_id of the same template;
+//     PUT .../steps/{id} needs a title.
 type importAPI struct {
 	source map[string]json.RawMessage
 
@@ -55,7 +55,7 @@ type importAPI struct {
 	failStepTitle string
 
 	// The target org's member user ids and group ids, as the users and groups
-	// routes list them and as api-v2's org_user and org_group rules check them.
+	// routes list them and as the API checks them.
 	members       map[string]bool
 	groups        map[string]bool
 	memberLookups int
@@ -75,6 +75,16 @@ type importAPI struct {
 	templateEdits    int
 	lastTemplateEdit map[string]any
 	failTemplateEdit bool
+
+	blueprints    map[string]bool   // other blueprints of the org, which a step can launch
+	lists         map[string][]int  // the org's lists, with the IDs of their columns
+	privateLists  map[string]bool   // those of them that only an administrator sees
+	role          string            // the signed-in member's role, "admin" until a test changes it
+	systemLists   map[string]bool   // its two lists of members and guests, which GET lists/{id} does not show
+	refusedGuests map[string]string // email -> what the API says when it refuses it for a reason of its own
+	published     []string          // the blueprints that were published
+	failPublish   bool
+	failWith      string // a GET of a blueprint with this include answers 500
 }
 
 type fakeTemplate struct {
@@ -101,7 +111,8 @@ type fakeStage struct {
 func newImportAPI(t *testing.T) (*importAPI, *httptest.Server) {
 	t.Helper()
 	api := &importAPI{templates: map[string]*fakeTemplate{}, stepOwner: map[string]string{}, members: map[string]bool{}, groups: map[string]bool{},
-		tags: map[string]string{}, lookups: map[string]int{}, lookupQuery: map[string]string{}}
+		tags: map[string]string{}, lookups: map[string]int{}, lookupQuery: map[string]string{},
+		blueprints: map[string]bool{}, lists: map[string][]int{}, systemLists: map[string]bool{}, refusedGuests: map[string]string{}, role: "admin"}
 	if err := json.Unmarshal(readFixture(t, "blueprint-export-milestone.json"), &api.source); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +141,27 @@ func (a *importAPI) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, prefix), "/")
+	switch {
+	case r.Method == http.MethodPost && len(parts) == 1 && parts[0] == "check-checklists-existence":
+		if a.lookup(w, r, "blueprints") {
+			a.blueprintsExist(w, readBody(r)) // a POST that reads
+		}
+		return
+	case r.Method == http.MethodGet && parts[0] == "lists":
+		if a.lookup(w, r, "lists") {
+			a.getList(w, parts[1:])
+		}
+		return
+	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "me":
+		if a.lookup(w, r, "me") {
+			writeJSON(w, 200, `{"data":{"id":1,"role":"`+a.role+`"}}`)
+		}
+		return
+	case r.Method == http.MethodPut && len(parts) == 3 && parts[0] == "checklists" && parts[2] == "publish":
+		a.posts++
+		a.publish(w, parts[1])
+		return
+	}
 	var body map[string]any
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		a.posts++
@@ -153,8 +185,8 @@ func (a *importAPI) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "domains":
 		if a.lookup(w, r, "domains") {
-			// api-v2 answers this route as a bare collection, with no
-			// pagination meta (OrganizationsDomainsController::index).
+			// The API answers this route as a bare collection, with no
+			// pagination meta.
 			items := []any{}
 			for i, d := range a.domains {
 				items = append(items, map[string]any{"id": i + 1, "name": d, "organization_id": "org_test"})
@@ -179,6 +211,101 @@ func (a *importAPI) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// blueprintsExist answers which of the blueprints in the body the org has.
+func (a *importAPI) blueprintsExist(w http.ResponseWriter, body string) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if json.Unmarshal([]byte(body), &in) != nil || len(in.IDs) == 0 {
+		fail422(w, "The ids field is required.")
+		return
+	}
+	found := map[string]bool{}
+	for _, id := range in.IDs {
+		found[id] = a.blueprints[id]
+	}
+	b, _ := json.Marshal(map[string]any{"data": found})
+	writeJSON(w, 200, string(b))
+}
+
+// getList answers lists/{id} and lists/system/users or guests. The two lists the
+// API keeps itself are not found by their id, as with the API.
+func (a *importAPI) getList(w http.ResponseWriter, parts []string) {
+	if len(parts) == 2 && parts[0] == "system" {
+		for id := range a.systemLists {
+			if parts[1] == "users" {
+				writeJSON(w, 200, `{"data":{"id":`+id+`}}`)
+				return
+			}
+		}
+	}
+	if columns, ok := a.lists[parts[0]]; ok && len(parts) == 1 && (a.role == "admin" || !a.privateLists[parts[0]]) {
+		list := map[string]any{"id": json.Number(parts[0]), "title": "Countries", "columns": []any{}}
+		for _, id := range columns {
+			list["columns"] = append(list["columns"].([]any), map[string]any{"id": id, "title": "Column"})
+		}
+		b, _ := json.Marshal(map[string]any{"data": list})
+		writeJSON(w, 200, string(b))
+		return
+	}
+	writeJSON(w, 404, `{"error":true,"message":"list not found"}`)
+}
+
+func (a *importAPI) publish(w http.ResponseWriter, id string) {
+	tpl, ok := a.templates[id]
+	if !ok || a.failPublish {
+		fail422(w, "publish refused by the test")
+		return
+	}
+	a.published = append(a.published, id)
+	tpl.fields["is_published_state"] = true
+	writeJSON(w, 200, `{"data":{"id":"`+id+`"}}`)
+}
+
+// refusedField is what the API answers when it does not take a value: the message
+// sits under the name of the field, and there is no message beside it.
+func refusedField(w http.ResponseWriter, field, msg string) {
+	b, _ := json.Marshal(map[string]any{"error": true, "errors": map[string]any{field: []string{msg}}})
+	writeJSON(w, 422, string(b))
+}
+
+// missingNeed mirrors the API's rules for what a step or a form field names: the
+// blueprint it launches and the list its options come from have to be in the org, and
+// the field's two columns have to be in that list, unless it is one the API keeps
+// itself.
+func (a *importAPI) missingNeed(body map[string]any, fields string) (key, msg string) {
+	if launch, _ := body["bp_to_launch"].(map[string]any); launch != nil && !a.blueprints[fmt.Sprint(launch["id"])] && a.templates[fmt.Sprint(launch["id"])] == nil {
+		return "bp_to_launch.id", "The selected bp to launch.id is invalid."
+	}
+	list, _ := body[fields].([]any)
+	for _, f := range list {
+		from, _ := f.(map[string]any)["list"].(map[string]any)
+		id := fmt.Sprint(from["id"])
+		if from == nil || a.systemLists[id] {
+			continue
+		}
+		columns, ok := a.lists[id]
+		if !ok {
+			return fields + ".0.list.id", "The selected " + fields + ".0.list.id is invalid."
+		}
+		for _, key := range []string{"label", "key"} {
+			if column, _ := from[key].(float64); !slices.Contains(columns, int(column)) {
+				return fields + ".0.list.id", "The label and key must be columns from the list"
+			}
+		}
+	}
+	return "", ""
+}
+
+// include drops from a recorded object what the API sends only when it is asked.
+func include(obj map[string]json.RawMessage, with []string, prefix string, names ...string) {
+	for _, name := range names {
+		if !has(with, prefix+name) {
+			delete(obj, name)
+		}
+	}
+}
+
 func has(list []string, v string) bool {
 	for _, s := range list {
 		if s == v {
@@ -194,12 +321,20 @@ func (a *importAPI) getTemplate(w http.ResponseWriter, id string, with []string)
 		for k, v := range a.source {
 			out[k] = v
 		}
-		// Includes appear only when asked for, as with Fractal.
-		if !has(with, "steps") {
-			delete(out, "steps")
+		if a.failWith != "" && has(with, a.failWith) {
+			writeJSON(w, 500, `{"error":true,"message":"lookup failed on purpose"}`)
+			return
 		}
-		if !has(with, "stages") {
-			delete(out, "stages")
+		// Includes appear only when asked for, as with Fractal.
+		include(out, with, "", "steps", "stages", "tags", "permissions", "member_watchers", "guest_watchers", "assets")
+		var steps struct {
+			Data []map[string]json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(out["steps"], &steps) == nil {
+			for _, s := range steps.Data {
+				include(s, with, "steps.", "roles", "tags", "assets")
+			}
+			out["steps"], _ = json.Marshal(steps)
 		}
 		b, _ := json.Marshal(map[string]any{"data": out})
 		writeJSON(w, 200, string(b))
@@ -291,9 +426,8 @@ func (a *importAPI) lookup(w http.ResponseWriter, r *http.Request, route string)
 	return true
 }
 
-// listTags mirrors api-v2's tags index: without all=true it leaves out the
-// tags made for processes, whose titles start "from:", "task:" or "step:"
-// (TagsController::index, Tag::scopeWithoutAutoProcessTags).
+// listTags mirrors the API's tags list: without all=true it leaves out the
+// tags made for processes, whose titles start "from:", "task:" or "step:".
 func (a *importAPI) listTags(w http.ResponseWriter, all bool) {
 	items := []any{}
 	for id, title := range a.tags {
@@ -307,14 +441,15 @@ func (a *importAPI) listTags(w http.ResponseWriter, all bool) {
 	writeJSON(w, 200, string(b))
 }
 
-// guestRefusal mirrors api-v2's ValidGuestEmail for the two checks that
+// guestRefusal mirrors the API's guest check for the two parts that
 // depend on the org: the email is lowercased, then refused when single
 // sign-on is on and its domain is a company domain, or when it is a member's.
 func (a *importAPI) guestRefusal(email string) string {
 	e := strings.ToLower(email)
 	if a.samlEnabled {
-		if _, domain, ok := strings.Cut(e, "@"); ok && has(a.domains, domain) {
-			return `"` + e + `" uses the company domain ` + domain + `, which signs in with single sign-on.`
+		_, domain, _ := strings.Cut(e, "@")
+		if slices.ContainsFunc(a.domains, func(d string) bool { return strings.ToLower(d) == domain }) {
+			return "You cannot add " + e + " as a guest because their email domain matches one of your company domains - " + domain + ". You need to invite them as a member instead."
 		}
 	}
 	for id := range a.members {
@@ -335,9 +470,8 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 		fail422(w, "The type field is required.")
 		return
 	}
-	// CreateChecklistRequest: the template's own users and groups must be in
-	// the org (org_user, org_group), and its default tag must be one of the
-	// org's tags.
+	// The template's own users and groups must be in the org, and its default
+	// tag must be one of the org's tags.
 	if msg := a.refusedAssignee(body, "users"); msg != "" {
 		fail422(w, msg)
 		return
@@ -355,6 +489,10 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 	// Its default folder must be one of the org's.
 	if folder, _ := body["default_folder"].(string); folder != "" && !a.folders[folder] {
 		fail422(w, "The selected default folder is invalid.")
+		return
+	}
+	if key, msg := a.missingNeed(body, "prerun"); msg != "" {
+		refusedField(w, key, msg)
 		return
 	}
 	a.nextTemplate++
@@ -375,18 +513,20 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 				continue
 			}
 			a.nextCapture++
-			pm["id"], pm["checklist_id"] = fmt.Sprintf("ko_%d", a.nextCapture), tpl.id
+			pm["id"], pm["checklist_id"] = fmt.Sprintf("ko%d", a.nextCapture), tpl.id
+			pm["alias"] = fmt.Sprintf("new-%d", a.nextCapture)
 			kept = append(kept, pm)
 		}
 	}
 	tpl.fields["prerun"] = kept
-	// The create checks users and groups but does not save them:
-	// Checklist::build keeps only its fillable fields, which leave both out,
-	// so the new template reads back with empty lists (measured on staging
-	// 2026-10-29, tallyfy/work-queue#4436).
+	// The create checks users and groups but does not save them, so the new
+	// template reads back with empty lists (measured on staging 2026-10-29).
 	tpl.fields["users"], tpl.fields["groups"] = []any{}, []any{}
+	// A new blueprint that keeps draft and published versions starts as a draft,
+	// whatever the body says.
+	tpl.fields["is_published_state"] = false
 	a.templates[tpl.id] = tpl
-	b, _ := json.Marshal(map[string]any{"data": map[string]any{"id": tpl.id, "title": body["title"], "status": "started", "steps_count": 0}})
+	b, _ := json.Marshal(map[string]any{"data": map[string]any{"id": tpl.id, "title": body["title"], "status": "started", "steps_count": 0, "prerun": kept}})
 	writeJSON(w, 201, string(b))
 }
 
@@ -407,11 +547,9 @@ func (a *importAPI) refusedAssignee(body map[string]any, key string) string {
 	return ""
 }
 
-// updateTemplate mirrors api-v2's template edit: UpdateChecklistRequest
-// needs a title and checks users and groups (org_user, org_group), and the
-// edit is partial, so a field the body leaves out keeps its value
-// (Checklist::editChecklist, AssignableTrait::assigneesFromPartial). It
-// answers the template as GET does.
+// updateTemplate mirrors the API's template edit: it needs a title and checks
+// users and groups, and the edit is partial, so a field the body leaves out
+// keeps its value. It answers the template as GET does.
 func (a *importAPI) updateTemplate(w http.ResponseWriter, id string, body map[string]any) {
 	a.templateEdits++
 	a.lastTemplateEdit = body
@@ -474,8 +612,8 @@ func (a *importAPI) createStep(w http.ResponseWriter, tplID string, body map[str
 		fail422(w, "rejected by the test")
 		return
 	}
-	// api-v2's org_user and org_group rules: every assignee must be in the
-	// target org (measured on staging 2026-10-27: a source-only member got
+	// The API's rule for assignees: every one must be in the target org
+	// (measured on staging 2026-10-27: a source-only member got
 	// 422 "Some users are not valid members of this organization").
 	for _, key := range []string{"assignees", "groups"} {
 		if msg := a.refusedAssignee(body, key); msg != "" {
@@ -485,10 +623,18 @@ func (a *importAPI) createStep(w http.ResponseWriter, tplID string, body map[str
 	}
 	guests, _ := body["guests"].([]any)
 	for _, g := range guests {
-		if msg := a.guestRefusal(fmt.Sprint(g)); msg != "" {
-			fail422(w, msg)
+		msg := a.guestRefusal(fmt.Sprint(g))
+		if msg == "" {
+			msg = a.refusedGuests[strings.ToLower(fmt.Sprint(g))]
+		}
+		if msg != "" {
+			refusedField(w, "guests", msg)
 			return
 		}
+	}
+	if key, msg := a.missingNeed(body, "captures"); msg != "" {
+		refusedField(w, key, msg)
+		return
 	}
 	// Measured on staging 2026-10-24: a present null answers 422 for these
 	// typed fields, while the nullable send_chromeless answers 201.
@@ -514,7 +660,8 @@ func (a *importAPI) createStep(w http.ResponseWriter, tplID string, body map[str
 				continue // an id that is not already on this step is skipped
 			}
 			a.nextCapture++
-			cm["id"] = fmt.Sprintf("cap_%d", a.nextCapture)
+			cm["id"] = fmt.Sprintf("cap%d", a.nextCapture)
+			cm["alias"] = fmt.Sprintf("new-%d", a.nextCapture)
 			cm["position"] = float64(len(s.captures) + 1)
 			s.captures = append(s.captures, cm)
 		}
@@ -597,6 +744,9 @@ func (a *importAPI) updateStep(w http.ResponseWriter, tplID, stepID string, body
 			return
 		}
 		s.deadline = m
+	}
+	for k, v := range body { // the edit is partial, like the template's
+		s.body[k] = v
 	}
 	b, _ := json.Marshal(map[string]any{"data": a.renderStep(tpl, s, 0)})
 	writeJSON(w, 200, string(b))
@@ -704,9 +854,9 @@ func importedID(t *testing.T, stdout string) string {
 	return obj.ID
 }
 
-// TestBlueprintImportRoundTrip is tallyfy/work-queue#4261: export a template,
-// import the file, export the new template, and get the same steps in the
-// same order, with their form fields, milestone and step-relative deadline.
+// TestBlueprintImportRoundTrip: export a template, import the file, export the
+// new template, and get the same steps in the same order, with their form
+// fields, milestone and step-relative deadline.
 func TestBlueprintImportRoundTrip(t *testing.T) {
 	api, srv := newImportAPI(t)
 	dir := t.TempDir()
@@ -858,6 +1008,9 @@ func TestBlueprintImportDryRun(t *testing.T) {
 	if !strings.Contains(res.stdout, "then 1 milestone(s)") || !strings.Contains(res.stdout, "and 3 step(s) in order") {
 		t.Errorf("dry run should list the milestones and steps it would create:\n%s", res.stdout)
 	}
+	if want := "[dry-run] then edit the blueprint or a step once more where"; !strings.Contains(res.stdout, want) || strings.Contains(res.stdout, "publish") {
+		t.Errorf("dry run should have %q and no publish, because the original had one version:\n%s", want, res.stdout)
+	}
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	if api.posts != 0 {
@@ -865,7 +1018,7 @@ func TestBlueprintImportDryRun(t *testing.T) {
 	}
 }
 
-// An exported null means "not set". Sent as is, api-v2 refuses it for typed
+// An exported null means "not set". Sent as is, the API refuses it for typed
 // step fields, so the import leaves those keys out.
 func TestBlueprintImportDropsNullFields(t *testing.T) {
 	api, srv := newImportAPI(t)
@@ -947,11 +1100,11 @@ func TestBlueprintImportWarnsAboutAutomations(t *testing.T) {
 	}
 }
 
-// An export can list steps out of position order: on api-v2 production the
-// ?with=steps include that `blueprint export` uses has no fixed order
-// (api-v2#11323). The import must still create the steps by position, and
-// step 2's deadline must still point at the new step 1. Adapted from the
-// reviewer's probe on tallyfy/cli#20.
+// An export can list steps out of position order, because the ?with=steps
+// include that `blueprint export` uses promises no fixed order. The import
+// must still create the steps by position, and step 2's deadline must still
+// point at the new step 1. Adapted from the reviewer's probe on
+// tallyfy/cli#20.
 func TestBlueprintImportOrdersStepsByPosition(t *testing.T) {
 	_, srv := newImportAPI(t)
 	orig := readFixture(t, "blueprint-export-milestone.json")
@@ -990,7 +1143,7 @@ func TestBlueprintImportOrdersStepsByPosition(t *testing.T) {
 	}
 }
 
-// --- step assignees across orgs (tallyfy/work-queue#4280) -----------------
+// --- step assignees across orgs -----------------------------------------
 
 // testdata/blueprint-export-assignees.json is a staging export (2026-10-27)
 // from a test org of a 4 step template: step 1 assigned to a user who is in
@@ -1068,7 +1221,7 @@ func setMembers(api *importAPI, users []string, groups []string) {
 	}
 }
 
-// Same org: every assignee is kept, and the import does not look up members.
+// Same org: every assignee that is still a member is kept.
 func TestBlueprintImportSameOrgKeepsAssignees(t *testing.T) {
 	api, srv := newImportAPI(t)
 	setMembers(api, []string{"123", "456"}, []string{"grp_source_1"})
@@ -1082,8 +1235,8 @@ func TestBlueprintImportSameOrgKeepsAssignees(t *testing.T) {
 	if got := stepAssignees(t, api, importedID(t, res.stdout)); !reflect.DeepEqual(got, want) {
 		t.Errorf("assignees = %q\nwant every one kept %q", got, want)
 	}
-	if api.memberLookups != 0 {
-		t.Errorf("member lookups = %d, want 0 for a same-org import", api.memberLookups)
+	if api.memberLookups != 2 {
+		t.Errorf("member lookups = %d, want 2 (users and groups)", api.memberLookups)
 	}
 	if strings.Contains(res.stderr, "leaves off") {
 		t.Errorf("a same-org import should not warn about assignees:\n%s", res.stderr)
@@ -1178,7 +1331,7 @@ func TestBlueprintExportRecordsOrg(t *testing.T) {
 	}
 }
 
-// --- what else another org refuses (tallyfy/work-queue#4280) -------------
+// --- what else another org refuses ---------------------------------------
 
 // configure changes the fake's target org under its lock.
 func configure(api *importAPI, f func(a *importAPI)) {
@@ -1233,9 +1386,9 @@ func clearAssignees(steps []map[string]any) {
 	}
 }
 
-// The blueprint's own users and groups are checked like step assignees
-// (CreateChecklistRequest: org_user, org_group): members are kept, and the
-// rest are left off and named in the same one warning.
+// The blueprint's own users and groups are checked like step assignees:
+// members are kept, and the rest are left off and named in the same one
+// warning.
 func TestBlueprintImportOtherOrgTemplateAssignees(t *testing.T) {
 	api, srv := newImportAPI(t)
 	setMembers(api, []string{"123"}, nil)
@@ -1397,7 +1550,7 @@ func TestBlueprintImportOtherOrgFolderAndKickoffForm(t *testing.T) {
 		leftOff                 string
 		folderize               bool // every launch must name a folder, and only the default one is allowed
 	}{
-		{"the sharing user is not in the org", "org_source", "999", "(absent)", "default folder fld_source_1, borrowed kick-off form bp_source_9, kick-off sharing user 123\n", false},
+		{"the sharing user is not in the org", "org_source", "999", "(absent)", "default folder fld_source_1, borrowed kick-off form bp_source_9, kick-off sharing user 123 (a public kick-off form needs one, so choose a member in Tallyfy)\n", false},
 		{"the sharing user is in both", "org_source", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n", false},
 		{"a file that does not name its org", "", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n", false},
 		{"every launch must name a folder", "org_source", "123", "123", "default folder fld_source_1 (and folderize_process, which asks for a folder at every launch), borrowed kick-off form bp_source_9\n", true},
@@ -1439,9 +1592,9 @@ func TestBlueprintImportOtherOrgFolderAndKickoffForm(t *testing.T) {
 }
 
 // A step guest whose email belongs to a member of the org, or is at one of
-// its company domains while single sign-on is on, is refused by api-v2's
-// ValidGuestEmail. The import leaves such guests off, names each with the
-// reason, and keeps the rest.
+// its company domains while single sign-on is on, is refused by the API. The
+// import leaves such guests off, names each with the reason, and keeps the
+// rest.
 func TestBlueprintImportOtherOrgGuests(t *testing.T) {
 	path := assigneesFixtureWith(t, "org_source", func(_ map[string]any, steps []map[string]any) {
 		clearAssignees(steps)
@@ -1475,7 +1628,7 @@ func TestBlueprintImportOtherOrgGuests(t *testing.T) {
 			configure(api, func(a *importAPI) {
 				a.members["123"] = true
 				a.samlEnabled = tc.sso
-				a.domains = []string{"corp.example"}
+				a.domains = []string{"Corp.Example"} // the API compares in lower case
 			})
 			res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
 			if res.code != 0 {
@@ -1504,9 +1657,9 @@ func TestBlueprintImportOtherOrgGuests(t *testing.T) {
 	}
 }
 
-// Into the org the file came from, the blueprint's users, groups, default tag,
-// default folder and kick-off form and the step guests are kept as exported,
-// and nothing is looked up.
+// Into the org the file came from, the blueprint's users, groups, default tag and
+// sharing member and the step guests are kept as exported while the org still has
+// them. Its default folder and its borrowed kick-off form belong to that org too.
 func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	api, srv := newImportAPI(t)
 	configure(api, func(a *importAPI) {
@@ -1539,11 +1692,39 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	if got := stepGuests(t, api, id); got[0] != "[outsider@elsewhere.example]" {
 		t.Errorf("step 1 guests = %s, want the exported guest", got[0])
 	}
-	if n := totalLookups(api); n != 0 {
-		t.Errorf("lookups = %v, want none for a same-org import", api.lookups)
+	if want := map[string]int{"users": 1, "groups": 1, "tags": 1, "org": 1}; !reflect.DeepEqual(api.lookups, want) {
+		t.Errorf("lookups = %v, want %v", api.lookups, want)
 	}
 	if strings.Contains(res.stderr, "leaves off") {
 		t.Errorf("a same-org import should leave nothing off:\n%s", res.stderr)
+	}
+}
+
+// A member who shares the kick-off form and has left since the export is left off in
+// the org the file came from too, and everything that belongs to that org stays.
+func TestBlueprintImportSameOrgLeavesOffASharingUserWhoLeft(t *testing.T) {
+	path := assigneesFixtureWith(t, "org_test", func(bp map[string]any, steps []map[string]any) {
+		bp["default_folder"], bp["folderize_process"] = "fld_source_1", true
+		bp["ko_form_blueprint_id"] = "bp_source_9"
+		bp["kickoff_sharing_user_id"] = 123
+		clearAssignees(steps)
+	})
+	api, srv := newImportAPI(t)
+	configure(api, func(a *importAPI) { a.folders = map[string]bool{"fld_source_1": true} })
+	res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
+	if res.code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr=%s", res.code, res.stderr)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	id := importedID(t, res.stdout)
+	for key, want := range map[string]string{"default_folder": `"fld_source_1"`, "folderize_process": "true", "ko_form_blueprint_id": `"bp_source_9"`, "kickoff_sharing_user_id": "(absent)"} {
+		if got := templateField(t, api, id, key); got != want {
+			t.Errorf("%s = %s, want %s", key, got, want)
+		}
+	}
+	if want := "warning: the import leaves off what org org_test may not have: kick-off sharing user 123 (a public"; !strings.Contains(res.stderr, want) {
+		t.Errorf("the warning should name user 123 alone:\n%s", res.stderr)
 	}
 }
 
@@ -1673,16 +1854,13 @@ func TestBlueprintImportDryRunSaysWhatItChecks(t *testing.T) {
 	}{
 		{"another org", cross, "[dry-run] first check the assigned users and groups, default tag, default folder, borrowed kick-off form, kick-off sharing user and step guests against org org_test (the file was exported from org org_source), and leave off what org org_test would refuse"},
 		{"an older file", assigneesFixture(t, ""), "[dry-run] first check the assigned users and groups against org org_test (the file does not say which org it was exported from), and leave off what org org_test would refuse"},
-		{"the same org", assigneesFixture(t, "org_test"), ""},
+		{"the same org", assigneesFixture(t, "org_test"), "[dry-run] first check the assigned users and groups against org org_test (the file was exported from org org_test), and leave off what org org_test would refuse"},
 	} {
 		res := run(t, srv.URL, "", "blueprint", "import", tc.path, "--dry-run")
 		if res.code != 0 {
 			t.Fatalf("%s: exit = %d, want 0; stderr=%s", tc.name, res.code, res.stderr)
 		}
-		if tc.want == "" && strings.Contains(res.stdout, "first check") {
-			t.Errorf("%s: dry run should check nothing:\n%s", tc.name, res.stdout)
-		}
-		if tc.want != "" && !strings.Contains(res.stdout, tc.want+"\n") {
+		if !strings.Contains(res.stdout, tc.want+"\n") {
 			t.Errorf("%s: dry run missing\n%s\ngot:\n%s", tc.name, tc.want, res.stdout)
 		}
 	}
@@ -1693,15 +1871,14 @@ func TestBlueprintImportDryRunSaysWhatItChecks(t *testing.T) {
 	}
 }
 
-// --- the blueprint's own users and groups (tallyfy/work-queue#4436) -------
+// --- the blueprint's own users and groups --------------------------------
 
-// testdata/blueprint-export-template-assignees.json is the export the v0.1.4
-// release check made on staging on 2026-10-29 (tallyfy/work-queue#4436): a
-// 2 step template whose own users are a member of both test orgs (123 here)
-// and a member of the source org only (456), with a source org group, a
-// default tag, two guests on step 1 and user 123 on step 2. The template
-// had been given its users and groups with a template edit, because the
-// create does not save them. Org, user, group and tag ids and the guest
+// testdata/blueprint-export-template-assignees.json is an export made on
+// staging on 2026-10-29: a 2 step template whose own users are a member of both
+// test orgs (123 here) and a member of the source org only (456), with a source
+// org group, a default tag, two guests on step 1 and user 123 on step 2. The
+// template had been given its users and groups with a template edit, because
+// the create does not save them. Org, user, group and tag ids and the guest
 // emails are replaced.
 func templateAssigneesFixture(t *testing.T, sourceOrg string) string {
 	t.Helper()
@@ -1721,7 +1898,7 @@ func templateAssigneesFixture(t *testing.T, sourceOrg string) string {
 	return path
 }
 
-// api-v2's template create checks the blueprint's users and groups but does
+// The API's template create checks the blueprint's users and groups but does
 // not save them, so the import saves them with a template edit right after
 // the create: every one for a same-org import, and what the target org has
 // for a cross-org import. The edit names only the title and the lists it

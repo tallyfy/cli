@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -12,9 +15,9 @@ import (
 )
 
 // The template create route (POST /organizations/{org}/checklists) ignores
-// "steps" and "stages": api-v2's Checklist::build keeps only its fillable
-// template fields. So `blueprint import` creates the template first, then its
-// milestones, then each step in order, through the routes that do accept them.
+// "steps" and "stages": it keeps the template's own fields only. So
+// `blueprint import` creates the template first, then its milestones, then
+// each step in order, through the routes that do accept them.
 
 // blueprintStepStripFields are server-managed step fields removed before a
 // step is re-created. checklist_id is replaced by the new blueprint's id,
@@ -26,10 +29,9 @@ var blueprintStepStripFields = []string{
 }
 
 // blueprintCaptureStripFields are server-managed form field (capture) fields.
-// The id matters most: api-v2 reads a capture id as "update this existing
-// field" and skips any id that is not already on the step being saved
-// (CaptureRepository::sync), so sending the exported ids would drop every
-// form field from the new step.
+// The id matters most: the API reads a capture id as "update this existing
+// field" and skips any id that is not already on the step being saved, so
+// sending the exported ids would drop every form field from the new step.
 var blueprintCaptureStripFields = []string{
 	"id", "increment_id", "step_id", "alias", "created_at", "last_updated",
 }
@@ -47,6 +49,7 @@ type importStep struct {
 	oldID    string
 	title    string
 	body     map[string]json.RawMessage
+	fields   []formField                // the step's form fields, as the file has them
 	deadline map[string]json.RawMessage // nil when the export has none
 	anchor   string                     // old step id the deadline counts from; "" for process start
 	stageKey string                     // old milestone id; "" when the step has none
@@ -59,6 +62,17 @@ type importPlan struct {
 	steps       []importStep
 	automations int    // automated actions in the file, which the import does not re-create
 	sourceOrg   string // the org the file was exported from; "" when the file does not say
+	sourceID    string // the blueprint the file was exported from; "" when the file does not say
+
+	kickoff          []formField // the kick-off fields, as the file has them
+	published, draft bool        // set when the original kept a draft and a published version
+
+	// What the original had and the new blueprint will not have.
+	exported      bool         // the file comes from an export
+	notInFile     *notInExport // nil when the file does not say
+	customValues  int
+	webhookEvents int
+	inFolder      bool
 }
 
 // importIncompleteError reports an import that created the blueprint but
@@ -75,6 +89,17 @@ func (e *importIncompleteError) Error() string {
 }
 
 func (e *importIncompleteError) Unwrap() error { return e.err }
+
+// importNotPublishedError reports an import that made the whole blueprint and could
+// not publish it, so the work is only partly done (exit 9).
+type importNotPublishedError struct {
+	blueprintID string
+	err         error
+}
+
+func (e *importNotPublishedError) Error() string {
+	return fmt.Sprintf("the new blueprint is a draft, because it could not be published: %v. It cannot be launched before: tallyfy blueprint publish %s", e.err, e.blueprintID)
+}
 
 // parseImportPlan turns an exported blueprint into the template create body
 // plus the milestones and steps to create after it. Anything malformed is a
@@ -97,12 +122,17 @@ func parseImportPlan(data []byte) (*importPlan, error) {
 	delete(obj, "steps")
 	delete(obj, "stages")
 
+	plan.sourceID = idKey(obj["id"])
 	for _, f := range blueprintImportStripFields {
 		if _, ok := obj[f]; ok {
 			delete(obj, f)
 			plan.stripped = append(plan.stripped, f)
 		}
 	}
+	plan.readLeftOut(data)
+	delete(obj, notInExportField)
+	plan.readVersions(obj)
+	plan.kickoff = formFields(obj["prerun"])
 	if err := stripKickoffIDs(obj); err != nil {
 		return nil, err
 	}
@@ -159,8 +189,7 @@ func parseImportPlan(data []byte) (*importPlan, error) {
 // stripKickoffIDs removes the id from each kick-off field ("prerun"). The
 // template create keeps a kick-off field only when it carries no id: with the
 // exported id it is dropped and the import still answers 201 (measured on
-// staging, tallyfy/work-queue#4261). The server sets the new field's
-// template link and alias itself.
+// staging). The server sets the new field's template link and alias itself.
 func stripKickoffIDs(obj map[string]json.RawMessage) error {
 	raw, ok := obj["prerun"]
 	if !ok || string(bytes.TrimSpace(raw)) == "null" {
@@ -243,6 +272,7 @@ func parseImportStep(raw json.RawMessage, i int) (s importStep, pos float64, ok 
 	}
 	dropNulls(obj)
 
+	s.fields = formFields(obj["captures"])
 	if rawCaps, has := obj["captures"]; has {
 		var caps []map[string]json.RawMessage
 		if err := json.Unmarshal(rawCaps, &caps); err != nil {
@@ -278,7 +308,7 @@ func parseImportStep(raw json.RawMessage, i int) (s importStep, pos float64, ok 
 }
 
 // dropNulls removes keys whose value is JSON null. An exported null means
-// "not set", and api-v2 rejects a present null for its typed step fields
+// "not set", and the API rejects a present null for its typed step fields
 // (boolean, integer, array) that are not marked nullable.
 func dropNulls(m map[string]json.RawMessage) {
 	for k, v := range m {
@@ -317,6 +347,15 @@ type importResult struct {
 // at the source template's step.
 func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *importPlan) (*importResult, error) {
 	// Done before anything is created, so a failed lookup leaves nothing behind.
+	if n := plan.needs(); n.any() {
+		if err := checkNeeds(cctx, ctx, org, n); err != nil {
+			var missing *importMissingError
+			if errors.As(err, &missing) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("check %s against org %s before creating anything: %w", n.describe(), org, err)
+		}
+	}
 	if c := plan.checks(org); c.needed() {
 		t, err := readTargetOrg(cctx, ctx, org, c)
 		if err != nil {
@@ -337,6 +376,10 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 	fail := func(stage string, err error) (*importResult, error) {
 		return res, &importIncompleteError{blueprintID: b.ID, stage: stage, err: err}
 	}
+
+	plan.launchItself(b.ID)
+	refs := newFieldRefs(plan)
+	refs.made(plan.kickoff, kickoffAnswer(raw))
 
 	title := b.Title
 	if title == "" {
@@ -377,14 +420,20 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 	}
 	newStep := map[string]string{}
 	createdIDs := make([]string, len(plan.steps))
-	var deferred []int
+	sent := make([]map[string]json.RawMessage, len(plan.steps))
+	var refused []string // the guests the API did not take
 	warnedMilestone := map[string]bool{}
 
 	for i, s := range plan.steps {
 		where := fmt.Sprintf("step %d of %d (%q)", i+1, len(plan.steps), s.title)
 		body := make(map[string]json.RawMessage, len(s.body)+2)
-		for k, v := range s.body {
-			body[k] = v
+		for _, from := range []map[string]json.RawMessage{s.body, refs.step(s.body)} {
+			for k, v := range from {
+				body[k] = v
+			}
+		}
+		if fields, ok := body["captures"]; ok {
+			body["captures"] = refs.fields(fields)
 		}
 		body["checklist_id"], _ = json.Marshal(b.ID)
 
@@ -395,22 +444,23 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 			case newStep[s.anchor] != "":
 				body["deadline"] = repointDeadline(s.deadline, newStep[s.anchor])
 			case inFile[s.anchor]:
-				deferred = append(deferred, i) // counts from a later step: set once that step exists
+				// It counts from a later step, and is set once that step exists.
 			default:
 				ctx.warnf("%s: its deadline counts from step %s, which is not in the file, so it gets the default deadline", where, s.anchor)
 			}
 		}
 
-		payload, err := json.Marshal(body)
+		data, left, err := createImportStep(cctx, ctx, org, b.ID, body)
 		if err != nil {
 			return fail(where, err)
 		}
-		data, err := ctx.API.CreateBlueprintStep(cctx, org, b.ID, payload)
-		if err != nil {
-			return fail(where, err)
+		for _, guest := range left {
+			refused = append(refused, fmt.Sprintf("guest %s on step %d (%q) (%s)", guest.email, i+1, s.title, guest.reason))
 		}
+		sent[i] = body
 		var created struct {
-			ID string `json:"id"`
+			ID       string          `json:"id"`
+			Captures json.RawMessage `json:"captures"`
 		}
 		_ = json.Unmarshal(data, &created)
 		if created.ID == "" {
@@ -420,6 +470,7 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 			newStep[s.oldID] = created.ID
 		}
 		createdIDs[i] = created.ID
+		refs.made(s.fields, created.Captures)
 		res.steps++
 
 		if s.stageKey != "" {
@@ -437,12 +488,27 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 		}
 	}
 
-	for _, i := range deferred {
-		s := plan.steps[i]
-		where := fmt.Sprintf("the deadline of step %d of %d (%q)", i+1, len(plan.steps), s.title)
-		body := map[string]json.RawMessage{"deadline": repointDeadline(s.deadline, newStep[s.anchor])}
-		body["title"], _ = json.Marshal(s.title)
-		payload, err := json.Marshal(body)
+	// A deadline can count from a step made later, and a text can name a field made
+	// later. Every step exists now, so both can be set. The API needs the title in
+	// every edit.
+	for i, s := range plan.steps {
+		edit := map[string]json.RawMessage{}
+		for k, v := range refs.step(s.body) {
+			if !bytes.Equal(v, sent[i][k]) {
+				edit[k] = v
+			}
+		}
+		if _, set := sent[i]["deadline"]; !set && newStep[s.anchor] != "" {
+			edit["deadline"] = repointDeadline(s.deadline, newStep[s.anchor])
+		}
+		if len(edit) == 0 {
+			continue
+		}
+		if _, ok := edit["title"]; !ok {
+			edit["title"] = sent[i]["title"]
+		}
+		where := fmt.Sprintf("the last edit of step %d of %d (%q)", i+1, len(plan.steps), s.title)
+		payload, err := json.Marshal(edit)
 		if err != nil {
 			return fail(where, err)
 		}
@@ -450,20 +516,141 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 			return fail(where, err)
 		}
 	}
+	if edit := refs.changed(plan.template, templateTextKeys); len(edit) > 0 {
+		edit["title"], _ = json.Marshal(title)
+		payload, err := json.Marshal(edit)
+		if err != nil {
+			return fail("the blueprint's texts", err)
+		}
+		if _, err := ctx.API.UpdateBlueprint(cctx, org, b.ID, payload); err != nil {
+			return fail("the blueprint's texts", err)
+		}
+	}
+
+	if places := refs.oldPlaces(plan, sent); len(places) > 0 {
+		ctx.warnf("%d text(s) still name a form field of the original, so change them in Tallyfy: %s", len(places), strings.Join(places, ", "))
+	}
+	if len(refused) > 0 {
+		ctx.warnf("the API did not take a step with these %d guest(s), so the import leaves them off: %s", len(refused), strings.Join(refused, ", "))
+	}
 	return res, nil
 }
 
+// readVersions records whether the original kept a draft beside a published
+// version, and which of the two it was. The new blueprint keeps both as well, and
+// starts as a draft.
+func (p *importPlan) readVersions(obj map[string]json.RawMessage) {
+	var versions, published bool
+	_ = json.Unmarshal(obj["dual_version_enabled"], &versions)
+	_ = json.Unmarshal(obj["is_published_state"], &published)
+	p.published, p.draft = versions && published, versions && !published
+}
+
+// publishImported publishes the new blueprint when the original was published. No
+// process can be launched from a draft, so a blueprint that stays one like the
+// original gets a warning with the command. A dry run says so too, with id as a
+// stand-in.
+func publishImported(cctx context.Context, ctx *Context, org, id string, plan *importPlan) error {
+	if plan.draft {
+		ctx.warnf("the new blueprint is a draft, like the original, so it cannot be launched before: tallyfy blueprint publish %s", id)
+	}
+	if !plan.published {
+		return nil
+	}
+	err := ctx.CheckPermission("Blueprint", "publish")
+	if err == nil && ctx.DryRun {
+		ctx.DryRunf("then publish the new blueprint, because the original was published (PUT /organizations/%s/checklists/%s/publish)", org, id)
+		return nil
+	}
+	if err == nil {
+		err = ctx.API.PublishBlueprint(cctx, org, id)
+	}
+	if err != nil {
+		return &importNotPublishedError{blueprintID: id, err: err}
+	}
+	return nil
+}
+
+// refusedGuest is a guest that the API did not take on a step, with what it said.
+type refusedGuest struct{ email, reason string }
+
+// createImportStep creates a step. The API has reasons to refuse a guest that the
+// import cannot see before it, so a refused guest is left off and the step is sent
+// again.
+func createImportStep(cctx context.Context, ctx *Context, org, blueprintID string, body map[string]json.RawMessage) (json.RawMessage, []refusedGuest, error) {
+	var refused []refusedGuest
+	for {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		data, err := ctx.API.CreateBlueprintStep(cctx, org, blueprintID, payload)
+		if err == nil {
+			return data, refused, nil
+		}
+		left := leaveOffGuests(body, err)
+		if len(left) == 0 {
+			return nil, nil, err
+		}
+		refused = append(refused, left...)
+	}
+}
+
+// leaveOffGuests removes from a step the guest that err names, or every guest when the
+// API refused them without a name. It removes nothing for any other error.
+func leaveOffGuests(body map[string]json.RawMessage, err error) []refusedGuest {
+	var refusal *tallyfy.APIError
+	if !errors.As(err, &refusal) || !refusal.RefusedField("guests") {
+		return nil
+	}
+	reason := strings.Join(refusal.Refusals("guests"), " ")
+	guests := guestEmails(body["guests"])
+	named := firstNamed(reason, guests)
+	var left []refusedGuest
+	kept := []string{}
+	for _, email := range guests {
+		switch {
+		case named == "":
+			left = append(left, refusedGuest{email, "the API refused a guest of this step and did not say which: " + reason})
+		case strings.EqualFold(email, named):
+			left = append(left, refusedGuest{email, reason})
+		default:
+			kept = append(kept, email)
+		}
+	}
+	body["guests"], _ = json.Marshal(kept)
+	return left
+}
+
+// firstNamed returns the email address that text names first, or "" when it names
+// none of them. An address that is only a part of a longer one in text does not count.
+func firstNamed(text string, emails []string) string {
+	first, named := len(text), ""
+	for _, email := range emails {
+		alone := regexp.MustCompile(`(?i)(?:^|[^\w.+%-])(` + regexp.QuoteMeta(email) + `)(?:$|[^\w.+%@-]|\.(?:$|\W))`)
+		if at := alone.FindStringSubmatchIndex(text); at != nil && at[2] < first {
+			first, named = at[2], email
+		}
+	}
+	return named
+}
+
+// kickoffAnswer returns the kick-off fields in the API's answer to a create.
+func kickoffAnswer(blueprint json.RawMessage) json.RawMessage {
+	var b struct {
+		Prerun json.RawMessage `json:"prerun"`
+	}
+	_ = json.Unmarshal(blueprint, &b)
+	return b.Prerun
+}
+
 // templateAssigneesEdit is the template edit that saves the blueprint's own
-// users and groups, or nil when it has none. api-v2's template create checks
-// them (org_user, org_group) but does not save them, because
-// Checklist::build keeps only its fillable fields; only a template edit saves
-// them (ChecklistService::editChecklist calls saveAssignees). The create
+// users and groups, or nil when it has none. The API's template create checks
+// them but does not save them; only a template edit saves them. The create
 // still carries them, so one the org would refuse fails there, before
 // anything exists. The edit is partial: it needs the title, and leaves every
-// field it does not name as it is (Checklist::editChecklist fills only what
-// it is sent; assigneesFromPartial keeps a list the body leaves out). An
-// unchanged title leaves the kick-off title alone. The lists are what the
-// cross-org checks kept (tallyfy/work-queue#4436).
+// field it does not name as it is. An unchanged title leaves the kick-off
+// title alone. The lists are what the cross-org checks kept.
 func (p *importPlan) templateAssigneesEdit(title string) json.RawMessage {
 	body := map[string]json.RawMessage{}
 	for _, k := range []string{"users", "groups"} {
@@ -508,19 +695,39 @@ func isNumeric(s string) bool {
 	return true
 }
 
-// exportOrgField is the key `blueprint export` adds to record the org a file
-// came from, so an import can tell a same-org import from a cross-org one.
+// exportOrgField is the key `blueprint export` adds to record the org a file came
+// from. An import checks every file against its own org, and names this one in its
+// messages.
 const exportOrgField = "exported_from_org"
 
-// withExportOrg adds exportOrgField as the first key of an exported
-// blueprint, keeping the API's own key order for everything after it.
-func withExportOrg(raw json.RawMessage, org string) json.RawMessage {
+// withoutKey removes a key from an exported blueprint that has another key before it,
+// and keeps the order of the others.
+func withoutKey(raw json.RawMessage, name string) json.RawMessage {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	_, _ = dec.Token() // the opening brace
+	for dec.More() {
+		start := dec.InputOffset()
+		key, _ := dec.Token()
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			break
+		}
+		if key == name {
+			return slices.Concat(raw[:start], raw[dec.InputOffset():])
+		}
+	}
+	return raw
+}
+
+// withFirstKey adds a key before the others of an exported blueprint, keeping the
+// API's own key order for everything after it.
+func withFirstKey(raw json.RawMessage, name string, value any) json.RawMessage {
 	t := bytes.TrimSpace(raw)
 	if len(t) < 2 || t[0] != '{' {
 		return raw
 	}
-	key, _ := json.Marshal(exportOrgField)
-	val, _ := json.Marshal(org)
+	key, _ := json.Marshal(name)
+	val, _ := json.Marshal(value)
 	rest := bytes.TrimSpace(t[1:])
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -538,20 +745,20 @@ func withExportOrg(raw json.RawMessage, org string) json.RawMessage {
 }
 
 // importChecks says what an import must check against the org it imports
-// into before it creates anything. api-v2 answers 422 to a blueprint or step
-// naming a user or group the org does not have (org_user, org_group), to a
-// default tag or default folder the org does not have (CreateChecklistRequest),
-// and to a step guest the org would not take as a guest (ValidGuestEmail).
-// Into the org the file was exported from, everything is kept as exported and
-// nothing is checked (owner decision, tallyfy/work-queue#4280). A file that
-// does not say where it came from is checked.
+// into before it creates anything. The API answers 422 to a blueprint or step
+// naming a user or group the org does not have, to a default tag or a member who
+// shares the kick-off form that the org does not have, and to a step guest the org
+// would not take as a guest. The org the file came from is checked too, because a
+// member, a group or a tag can be gone since the export. A default folder and a
+// borrowed kick-off form belong to the org the file came from, so another org does
+// not get them.
 type importChecks struct {
 	users  bool // the blueprint or a step names users
 	groups bool // the blueprint or a step names groups
 	tag    bool // the blueprint has a default tag
-	folder bool // the blueprint has a default folder
-	form   bool // the blueprint borrows the kick-off form of another blueprint
-	sharer bool // the blueprint names the user its kick-off form is shared by
+	folder bool // the blueprint has a default folder of another org
+	form   bool // the blueprint borrows a kick-off form of another org
+	sharer bool // the blueprint names the member who shares its kick-off form
 	guests bool // a step has guests
 }
 
@@ -593,14 +800,11 @@ func (c importChecks) describe() string {
 
 func (p *importPlan) checks(org string) importChecks {
 	var c importChecks
-	if p.sourceOrg != "" && p.sourceOrg == org {
-		return c
-	}
 	c.users = len(stepIDs(p.template["users"])) > 0
 	c.groups = len(stepIDs(p.template["groups"])) > 0
 	c.tag = idKey(p.template["default_tag"]) != ""
-	c.folder = idKey(p.template["default_folder"]) != ""
-	c.form = idKey(p.template["ko_form_blueprint_id"]) != ""
+	c.folder = p.sourceOrg != org && idKey(p.template["default_folder"]) != ""
+	c.form = p.sourceOrg != org && idKey(p.template["ko_form_blueprint_id"]) != ""
 	c.sharer = idKey(p.template["kickoff_sharing_user_id"]) != ""
 	for _, s := range p.steps {
 		c.users = c.users || len(stepIDs(s.body["assignees"])) > 0
@@ -615,6 +819,15 @@ func (p *importPlan) sourceDescription() string {
 		return "the file does not say which org it was exported from"
 	}
 	return "the file was exported from org " + p.sourceOrg
+}
+
+// leavesOff starts a warning about what the import leaves off for org. It names the
+// org the file came from, unless that is the same one.
+func (p *importPlan) leavesOff(org string) string {
+	if p.sourceOrg == org {
+		return "the import leaves off"
+	}
+	return p.sourceDescription() + ", so the import leaves off"
 }
 
 // stepIDs reads a list of user ids (numbers) or group ids (strings),
@@ -660,10 +873,9 @@ type targetOrg struct {
 	ssoDomains map[string]bool // company domains, set only when single sign-on is on
 }
 
-// readTargetOrg reads only what the checks need. Each list holds what the
-// matching api-v2 rule accepts: org_user and the members list both read the
-// org's membership rows that were not removed, org_group and the groups list
-// the org's groups, and the default_tag rule any tag of the org.
+// readTargetOrg reads only what the checks need. Each list holds what the API
+// accepts in the matching field: the org's members that were not removed, the
+// org's groups, and any tag of the org.
 func readTargetOrg(cctx context.Context, ctx *Context, org string, c importChecks) (*targetOrg, error) {
 	t := &targetOrg{}
 	if c.users || c.sharer || c.guests {
@@ -691,9 +903,9 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 		}
 	}
 	if c.tag {
-		// Without all=true the tags list leaves out the tags api-v2 makes for
-		// processes (titles starting "from:", "task:" or "step:"), and the
-		// default_tag rule accepts those too.
+		// Without all=true the tags list leaves out the tags the API makes for
+		// processes (titles starting "from:", "task:" or "step:"), and a
+		// blueprint's default tag may be one of those too.
 		ts, _, err := ctx.API.ListTags(cctx, org, tallyfy.ListOptions{All: true, Extra: map[string]string{"all": "true"}})
 		if err != nil {
 			return nil, err
@@ -722,7 +934,7 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 			}
 			t.ssoDomains = make(map[string]bool, len(ds))
 			for _, d := range ds {
-				t.ssoDomains[d.Name] = true
+				t.ssoDomains[strings.ToLower(d.Name)] = true
 			}
 		}
 	}
@@ -730,10 +942,12 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 }
 
 // guestRefusal says why the org would refuse this guest email on a step, or
-// "" when it would take it. It follows api-v2's ValidGuestEmail, in its
-// order: the email is lowercased, then refused when single sign-on is on and
-// the part after the "@" is one of the org's company domains, or when it is
-// a member's email address.
+// "" when neither of its two checks does. Like the API it lowercases the
+// email, and refuses it when single sign-on is on and the part after the "@"
+// is one of the org's company domains, or when it is a member's email address.
+// Before those two, the API checks the address itself: its form, whether its
+// domain takes mail, and whether its host is allowed. Only the API can answer
+// that, so createImportStep leaves off a guest that the API refuses.
 func (t *targetOrg) guestRefusal(email string) string {
 	e := strings.ToLower(email)
 	if t.ssoDomains != nil {
@@ -751,20 +965,20 @@ func (t *targetOrg) guestRefusal(email string) string {
 // and prints one warning for each kind it left off.
 func leaveOffRefused(ctx *Context, plan *importPlan, org string, t *targetOrg) {
 	if dropped := dropForeignAssignees(plan, t.users, t.groups); len(dropped) > 0 {
-		ctx.warnf("%s, so the import leaves off %d assignee(s) that are not in org %s: %s",
-			plan.sourceDescription(), len(dropped), org, strings.Join(dropped, ", "))
+		ctx.warnf("%s %d assignee(s) that are not in org %s: %s",
+			plan.leavesOff(org), len(dropped), org, strings.Join(dropped, ", "))
 	}
 	if tag := dropMissingDefaultTag(plan, t.tags); tag != "" {
-		ctx.warnf("%s, so the import leaves off the default tag %s, which is not in org %s",
-			plan.sourceDescription(), tag, org)
+		ctx.warnf("%s the default tag %s, which is not in org %s",
+			plan.leavesOff(org), tag, org)
 	}
-	if dropped := dropForeignRecords(plan, t.users); len(dropped) > 0 {
-		ctx.warnf("%s, so the import leaves off what org %s does not have: %s",
-			plan.sourceDescription(), org, strings.Join(dropped, ", "))
+	if dropped := dropForeignRecords(plan, org, t.users); len(dropped) > 0 {
+		ctx.warnf("%s what org %s may not have: %s",
+			plan.leavesOff(org), org, strings.Join(dropped, ", "))
 	}
 	if dropped := dropRefusedGuests(plan, t); len(dropped) > 0 {
-		ctx.warnf("%s, so the import leaves off %d guest(s) that org %s would refuse: %s",
-			plan.sourceDescription(), len(dropped), org, strings.Join(dropped, ", "))
+		ctx.warnf("%s %d guest(s) that org %s would refuse: %s",
+			plan.leavesOff(org), len(dropped), org, strings.Join(dropped, ", "))
 	}
 }
 
@@ -820,25 +1034,25 @@ func dropMissingDefaultTag(plan *importPlan, tags map[string]bool) string {
 	return id
 }
 
-// dropForeignRecords removes the default folder and the borrowed kick-off form,
-// which only the org they were exported from has, and the user the kick-off
-// form is shared by when that user is not in the target org. It names each one.
-func dropForeignRecords(plan *importPlan, users map[string]bool) []string {
+// dropForeignRecords removes the default folder and the borrowed kick-off form, unless
+// the file comes from the org it goes into, and the member who shares the kick-off form
+// when they are not in that org. It names each one. Nothing looks the folder and the
+// form up, so a file that does not name its org loses both on its way home too.
+func dropForeignRecords(plan *importPlan, org string, users map[string]bool) []string {
 	var dropped []string
-	for _, f := range []struct {
-		key, what string
-		inTarget  map[string]bool
-	}{
-		{"default_folder", "default folder", nil},
-		{"ko_form_blueprint_id", "borrowed kick-off form", nil},
-		{"kickoff_sharing_user_id", "kick-off sharing user", users},
-	} {
-		id := idKey(plan.template[f.key])
-		if id == "" || f.inTarget[id] {
-			continue
+	if plan.sourceOrg != org {
+		if id := idKey(plan.template["default_folder"]); id != "" {
+			delete(plan.template, "default_folder")
+			dropped = append(dropped, "default folder "+id)
 		}
-		delete(plan.template, f.key)
-		dropped = append(dropped, f.what+" "+id)
+		if id := idKey(plan.template["ko_form_blueprint_id"]); id != "" {
+			delete(plan.template, "ko_form_blueprint_id")
+			dropped = append(dropped, "borrowed kick-off form "+id)
+		}
+	}
+	if id := idKey(plan.template["kickoff_sharing_user_id"]); id != "" && !users[id] {
+		delete(plan.template, "kickoff_sharing_user_id")
+		dropped = append(dropped, "kick-off sharing user "+id+" (a public kick-off form needs one, so choose a member in Tallyfy)")
 	}
 	return dropped
 }

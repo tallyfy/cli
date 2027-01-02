@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -22,7 +23,8 @@ func init() {
   tallyfy run onboard --param name="Jo Lee" --param manager=jo@example.com
 
 Each saved command names a tallyfy subcommand line with {{param}} placeholders;
---param values fill them in before the command runs in-process.
+--param values fill them in before the command runs in-process. Any other flag
+goes to the saved command, and a global flag can also come before its name.
 
 A command saved in the project runs only after ` + "`tallyfy trust`" + `. When the
 project and your own ~/.tallyfy/commands both have a command of that name, the
@@ -34,6 +36,13 @@ list then shows both, so that you can read the project's one before you trust it
 			// to the resolved command line.
 			DisableFlagParsing: true,
 			RunE: func(cmd *cobra.Command, args []string) error {
+				global, args, err := parseGlobalFlags(cmd, args)
+				if err != nil {
+					return err
+				}
+				if help, _ := cmd.Flags().GetBool("help"); help {
+					return cmd.Help()
+				}
 				name, params, passthrough, err := parseRunArgs(args)
 				if err != nil {
 					return err
@@ -68,7 +77,7 @@ list then shows both, so that you can read the project's one before you trust it
 				if err != nil {
 					return &UsageError{Msg: output.Printable(err.Error())}
 				}
-				expanded = append(expanded, passthrough...)
+				expanded = slices.Concat(expanded, global, passthrough)
 
 				// Execute the resolved command line against a fresh command tree so
 				// global flags and PersistentPreRun wiring apply normally.
@@ -81,16 +90,25 @@ list then shows both, so that you can read the project's one before you trust it
 	})
 }
 
-// parseRunArgs splits `run` arguments into the saved-command name, its
-// --param key=value map, and any remaining passthrough arguments.
+// parseGlobalFlags parses the flags that come before the name of the saved command,
+// for cmd, and returns them and the arguments that follow.
+func parseGlobalFlags(cmd *cobra.Command, args []string) (global, rest []string, err error) {
+	cmd.DisableFlagParsing = false
+	cmd.Flags().SetInterspersed(false) // stop at the name
+	if err := cmd.ParseFlags(args); err != nil {
+		return nil, nil, &UsageError{Msg: err.Error()}
+	}
+	rest = cmd.Flags().Args()
+	return args[:len(args)-len(rest)], rest, nil
+}
+
+// parseRunArgs splits the arguments of `run` that start with the name of the saved
+// command into that name, its --param key=value map, and any remaining passthrough
+// arguments.
 func parseRunArgs(args []string) (name string, params map[string]string, passthrough []string, err error) {
 	params = map[string]string{}
 	i := 0
-	// The first token (if any) is the command name; a leading flag is invalid.
 	if len(args) > 0 {
-		if strings.HasPrefix(args[0], "-") {
-			return "", nil, nil, &UsageError{Msg: "usage: tallyfy run <name> [--param key=value ...]"}
-		}
 		name = args[0]
 		i = 1
 	}

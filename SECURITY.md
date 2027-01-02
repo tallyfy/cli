@@ -26,6 +26,21 @@ tallyfy update
 - API tokens are stored in your operating system keychain (macOS Keychain, Windows Credential Manager, libsecret on Linux) under the service name `com.tallyfy.cli`.
 - On machines without a keychain (for example, a headless Linux box with no libsecret or D-Bus), the CLI falls back to an AES-256-GCM encrypted file at `~/.tallyfy/credentials.enc`, with its key stored `0600` alongside. This protects against a casual read of the file, not against an attacker who already controls your account. Prefer a real keychain, or supply the token through `TALLYFY_API_TOKEN` or an `apiKeyHelper` script backed by a secret manager.
 - Tokens are never written to a settings file, and they are redacted in `--verbose` output and telemetry.
+- When your organization's managed settings name an `auth.apiKeyHelper`, its token is always the one in use.
+
+## What managed settings decide
+
+An administrator can put a `managed-settings.json` in a system folder of a computer. `tallyfy config list --show-sources` names the file. Nothing loosens what it sets, and it needs no trust.
+
+- `permissions.deny` blocks a command, and `permissions.ask` asks first. Your own allow rules do not change that. Only an allow rule in the managed settings answers a managed ask rule. `--yes` counts as your answer, as it does for every ask rule.
+- When a limit there cannot be read, every command that permission rules cover stops with exit code 4. The message names the file and what is wrong. That holds for the file as a whole, for `auth.forceOrg`, and for everything in `permissions` but the allow rules. `tallyfy doctor`, `tallyfy config` and `tallyfy update` still run. A file that is a link to something that is gone counts as one that cannot be read.
+- A key in `permissions` or `auth` there that this version does not know gets a warning, and the rest of the file counts.
+- `permissions.defaultMode` decides only for a command that no rule matches, so your own allow rules still count.
+- `permissions.allowManagedRulesOnly` makes the managed allow rules the only ones that count. A command that none of them matches is refused. That includes commands that only read, such as `tallyfy blueprint list`, and commands that a managed ask rule names.
+- `auth.forceOrg` is the one organization that commands can act in. `tallyfy api` refuses a request that names another one in its path, or in the field `tenant`, `org` or `organization_id` at any level of its query or of its JSON body. It also refuses a request whose query or body it cannot read in full. That part holds with a deny rule, an ask rule or a delete hook too.
+- `auth.apiKeyHelper` supplies the API token.
+- `update.channel` is the channel that `tallyfy update` installs from. An install that Homebrew manages always gets the stable channel.
+- `telemetry.enabled` turns usage telemetry on or off, and `update.autoUpdate` the daily check for a new version. Their environment variables do not change that.
 
 ## Settings that wait for trust
 

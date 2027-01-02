@@ -41,17 +41,26 @@ func EscapeControl(s string) string {
 	})
 }
 
+// Line is EscapeControl for a text that has to stay on one line and in one column,
+// such as a table cell. A line break and a tab become escapes too.
+func Line(s string) string {
+	return strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(EscapeControl(s))
+}
+
 // Screen returns a writer to w for text that a person reads. It goes through
 // EscapeControl, so a control character cannot act on the terminal, wherever it
 // comes from.
 func Screen(w io.Writer) io.Writer { return &filter{w, EscapeControl} }
 
-// jsonScreen is Screen for JSON. The encoder writes escapes only up to \u001f.
-func jsonScreen(w io.Writer) io.Writer {
-	return &filter{w, func(s string) string {
-		return control.ReplaceAllStringFunc(s, func(c string) string { return fmt.Sprintf(`\u%04x`, []rune(c)[0]) })
-	}}
+// EscapeJSON returns JSON with each control character in its texts as an escape,
+// such as \u009b. Go's encoder writes escapes only up to \u001f, and JSON from
+// elsewhere can hold the others as they are.
+func EscapeJSON(s string) string {
+	return control.ReplaceAllStringFunc(s, func(c string) string { return fmt.Sprintf(`\u%04x`, []rune(c)[0]) })
 }
+
+// jsonScreen is Screen for JSON.
+func jsonScreen(w io.Writer) io.Writer { return &filter{w, EscapeJSON} }
 
 // filter writes to w what change makes of each text.
 type filter struct {

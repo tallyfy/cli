@@ -75,9 +75,9 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	store := auth.NewStore()
 	if resolveErr != nil || cred == nil {
 		detail := "none found (run `tallyfy login` or set TALLYFY_API_TOKEN)"
-		var notTrusted *config.NotTrustedError
-		if errors.As(resolveErr, &notTrusted) {
-			detail = resolveErr.Error()
+		var none auth.ErrNoCredential
+		if resolveErr != nil && !errors.As(resolveErr, &none) {
+			detail = credentialError(ctx.Cfg, resolveErr)
 		}
 		checks = append(checks, doctorCheck{"credential", "fail", detail})
 		checks = append(checks, doctorCheck{"API identity", "fail", "skipped (no credential)"})
@@ -98,8 +98,11 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	}
 
 	// 6. Permission rules parse.
-	if invalid := len(ignoredRules(ctx.Cfg.Allow, ctx.Cfg.Ask, ctx.Cfg.Deny)); invalid > 0 {
-		checks = append(checks, doctorCheck{"permission rules", "warn", fmt.Sprintf("%d rule(s) failed to parse and are ignored", invalid)})
+	invalid := len(ruleWarnings(ctx.Cfg.Allow, ctx.Cfg.Ask, ctx.Cfg.Deny))
+	if reason := unreadableLimit(ctx.Cfg); reason != "" {
+		checks = append(checks, doctorCheck{"permission rules", "fail", "the commands that rules cover stop: " + reason})
+	} else if invalid > 0 {
+		checks = append(checks, doctorCheck{"permission rules", "warn", fmt.Sprintf("%d rule(s) cannot be read and are ignored", invalid)})
 	} else {
 		checks = append(checks, doctorCheck{"permission rules", "ok", fmt.Sprintf("default mode %q, all rules valid", ctx.Cfg.PermissionDefaultMode)})
 	}
@@ -108,7 +111,8 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	checks = append(checks, doctorCheck{"credential backend", "ok", store.Backend()})
 
 	// 8. Managed policy.
-	if slices.ContainsFunc(ctx.Cfg.Sources, func(s config.SourceInfo) bool { return s.Scope == config.ScopeManaged }) {
+	managed := slices.ContainsFunc(ctx.Cfg.Sources, func(s config.SourceInfo) bool { return s.Scope == config.ScopeManaged })
+	if managed || len(ctx.Cfg.UnreadableManaged) > 0 {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "active (managed settings present)"})
 	} else {
 		checks = append(checks, doctorCheck{"managed policy", "ok", "none"})

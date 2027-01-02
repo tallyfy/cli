@@ -41,6 +41,7 @@ func TestResolvePrecedence(t *testing.T) {
 		storeTok  = "tok-from-store"
 	)
 	helperCfg := &config.Resolved{APIKeyHelper: "printf '" + helperTok + "'"}
+	managedCfg := &config.Resolved{APIKeyHelper: helperCfg.APIKeyHelper, APIKeyHelperFrom: config.ScopeManaged}
 
 	cases := []struct {
 		name       string
@@ -53,6 +54,7 @@ func TestResolvePrecedence(t *testing.T) {
 	}{
 		{"flag beats env, helper and store", flagTok, envTok, helperCfg, storeTok, flagTok, SourceFlag},
 		{"env beats helper and store", "", envTok, helperCfg, storeTok, envTok, SourceEnv},
+		{"managed helper beats flag, env and store", flagTok, envTok, managedCfg, storeTok, helperTok, SourceHelper},
 		{"helper beats store", "", "", helperCfg, storeTok, helperTok, SourceHelper},
 		{"store alone", "", "", &config.Resolved{}, storeTok, storeTok, SourceKeychain},
 		{"flag alone", flagTok, "", &config.Resolved{}, "", flagTok, SourceFlag},

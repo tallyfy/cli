@@ -42,20 +42,24 @@ type release struct {
 //
 // ChannelStable uses releases/latest (GitHub already excludes drafts and
 // prereleases); ChannelLatest scans the newest 20 releases and picks the
-// highest semver tag including prereleases, skipping drafts. When current is
-// "dev" (source build) or not valid semver, UpdateAvailable is always false
-// but Latest is still filled.
+// highest semver tag including prereleases, skipping drafts. For a binary that
+// Homebrew manages, ChannelLatest is ChannelStable. When current is "dev" (source
+// build) or not valid semver, UpdateAvailable is always false but Latest is still
+// filled. The requests carry GITHUB_TOKEN when it is set.
 func Check(ctx context.Context, current string, ch Channel) (*CheckResult, error) {
-	if ch == "" {
-		ch = ChannelStable
-	}
+	return check(ctx, current, ch, os.Getenv("GITHUB_TOKEN"))
+}
+
+// check is Check with a token for GitHub, "" for none.
+func check(ctx context.Context, current string, ch Channel, token string) (*CheckResult, error) {
+	ch = channelHere(ch)
 	var rel *release
 	var err error
 	switch ch {
 	case ChannelStable:
-		rel, err = fetchStable(ctx)
+		rel, err = fetchStable(ctx, token)
 	case ChannelLatest:
-		rel, err = fetchLatestIncludingPrereleases(ctx)
+		rel, err = fetchLatestIncludingPrereleases(ctx, token)
 	default:
 		return nil, fmt.Errorf("unknown update channel %q (valid: %s, %s)", string(ch), ChannelStable, ChannelLatest)
 	}
@@ -91,19 +95,28 @@ func Check(ctx context.Context, current string, ch Channel) (*CheckResult, error
 	return res, nil
 }
 
-func fetchStable(ctx context.Context) (*release, error) {
+// channelHere returns the channel that a check on ch uses for this install. Homebrew
+// gets no prerelease, so a binary that it manages is always on ChannelStable.
+func channelHere(ch Channel) Channel {
+	if ch == "" || ch == ChannelLatest && underHomebrew() {
+		return ChannelStable
+	}
+	return ch
+}
+
+func fetchStable(ctx context.Context, token string) (*release, error) {
 	var rel release
 	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", APIBaseURL, RepoOwner, RepoName)
-	if err := getJSON(ctx, url, &rel); err != nil {
+	if err := getJSON(ctx, url, token, &rel); err != nil {
 		return nil, err
 	}
 	return &rel, nil
 }
 
-func fetchLatestIncludingPrereleases(ctx context.Context) (*release, error) {
+func fetchLatestIncludingPrereleases(ctx context.Context, token string) (*release, error) {
 	var rels []release
 	url := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=20", APIBaseURL, RepoOwner, RepoName)
-	if err := getJSON(ctx, url, &rels); err != nil {
+	if err := getJSON(ctx, url, token, &rels); err != nil {
 		return nil, err
 	}
 	var best *release
@@ -126,7 +139,7 @@ func fetchLatestIncludingPrereleases(ctx context.Context) (*release, error) {
 	return best, nil
 }
 
-func getJSON(ctx context.Context, url string, v any) error {
+func getJSON(ctx context.Context, url, token string, v any) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -134,8 +147,8 @@ func getJSON(ctx context.Context, url string, v any) error {
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if tok := os.Getenv("GITHUB_TOKEN"); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {

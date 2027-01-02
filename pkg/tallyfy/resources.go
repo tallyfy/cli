@@ -9,9 +9,8 @@ import (
 	"strings"
 )
 
-// Every path below was verified against the live Swagger spec
-// (temporary/tallyfy-cli-build/swagger/all-paths.txt) and, where Swagger was
-// silent or wrong, against the api-v2 Laravel routes — divergences are noted
+// Every path below was verified against the API's Swagger spec and, where
+// Swagger was silent or wrong, against the API itself — divergences are noted
 // on the method. Create/Update payloads are json.RawMessage passthrough: the
 // caller builds the body, the API validates it.
 
@@ -76,6 +75,13 @@ func doData(ctx context.Context, c *Client, method, path string, query url.Value
 func (c *Client) Me(ctx context.Context) (*Me, error) {
 	me, _, err := doItem[Me](ctx, c, http.MethodGet, "me", nil, nil)
 	return me, err
+}
+
+// IsAdmin reports whether the signed-in member is an administrator of org.
+// GET /organizations/{org}/me
+func (c *Client) IsAdmin(ctx context.Context, org string) (bool, error) {
+	me, _, err := doItem[User](ctx, c, http.MethodGet, orgPath(org, "me"), nil, nil)
+	return err == nil && me.Role == "admin", err
 }
 
 // MyOrganizations lists organizations the user belongs to.
@@ -148,8 +154,8 @@ func (c *Client) DeleteBlueprint(ctx context.Context, org, id string) error {
 // POST /organizations/{org}/checklists/{id}/clone
 //
 // Swagger declares formData fields tenant (required) + title (optional); the
-// api-v2 controller reads both from any input source and defaults tenant to
-// the path org. Sent as JSON: {"tenant": org, "title": title?}.
+// API reads both from a JSON body too and defaults tenant to the path org. Sent
+// as JSON: {"tenant": org, "title": title?}.
 func (c *Client) CloneBlueprint(ctx context.Context, org, id string, title string) (*Blueprint, error) {
 	body := struct {
 		Tenant string `json:"tenant"`
@@ -170,13 +176,85 @@ func (c *Client) PublishBlueprint(ctx context.Context, org, id string) error {
 	return err
 }
 
+// BlueprintsExist reports for each template id whether org has it. It reads only,
+// although it is a POST.
+// POST /organizations/{org}/check-checklists-existence with {"ids": [...]}
+func (c *Client) BlueprintsExist(ctx context.Context, org string, ids []string) (map[string]bool, error) {
+	body := struct {
+		IDs []string `json:"ids"`
+	}{IDs: ids}
+	data, err := doData(ctx, c, http.MethodPost, orgPath(org, "check-checklists-existence"), nil, body)
+	if err != nil {
+		return nil, err
+	}
+	var found map[string]bool
+	if err := json.Unmarshal(data, &found); err != nil {
+		return nil, fmt.Errorf("decode which blueprints org %s has: %w", org, err)
+	}
+	return found, nil
+}
+
+// List is a list that form fields can take their options from. A field names the
+// list and two of its columns. Columns is nil when a field can name any, as with the
+// org's own lists of members and guests.
+type List struct {
+	ID      json.Number `json:"id"`
+	Columns []struct {
+		ID json.Number `json:"id"`
+	} `json:"columns"`
+}
+
+// HasColumn reports whether a form field can name the column.
+func (l *List) HasColumn(id string) bool {
+	if l.Columns == nil {
+		return true
+	}
+	for _, c := range l.Columns {
+		if c.ID.String() == id {
+			return true
+		}
+	}
+	return false
+}
+
+// FindList returns the list of org with that id, or nil when org has none that the
+// signed-in member can see. The org's own lists of members and guests are not found
+// by their id, so they are read from their own routes.
+// GET /organizations/{org}/lists/{id}
+func (c *Client) FindList(ctx context.Context, org, id string) (*List, error) {
+	data, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", id), url.Values{"without_rows": {"1"}}, nil)
+	if err == nil {
+		list := &List{}
+		if err := json.Unmarshal(data, list); err != nil {
+			return nil, fmt.Errorf("decode list %s of org %s: %w", id, org, err)
+		}
+		return list, nil
+	}
+	if CategoryOf(err) != CategoryNotFound {
+		return nil, err
+	}
+	for _, own := range []string{"users", "guests"} {
+		data, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", "system", own), url.Values{"fields": {"id"}}, nil)
+		if CategoryOf(err) == CategoryNotFound {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		list := &List{}
+		if json.Unmarshal(data, list) == nil && list.ID.String() == id {
+			return list, nil
+		}
+	}
+	return nil, nil
+}
+
 // GetBlueprintSteps returns every step of a template as one raw JSON array,
 // in the API's order (position).
 // GET /organizations/{org}/checklists/{id}/steps
 //
-// api-v2 pages this route at 10 steps when no per_page is sent
-// (BaseControllerNew::getQueryBuilderParams), so this asks for the largest
-// page and still follows every page until the last one.
+// The API pages this route at 10 steps when no per_page is sent, so this asks
+// for the largest page and still follows every page until the last one.
 func (c *Client) GetBlueprintSteps(ctx context.Context, org, id string) (json.RawMessage, error) {
 	steps, _, err := CollectAll[json.RawMessage](ctx, c, orgPath(org, "checklists", id, "steps"), ListOptions{All: true})
 	if err != nil {
@@ -229,9 +307,9 @@ func (c *Client) LinkStepMilestone(ctx context.Context, org, checklistID, stepID
 
 // GetKickoffFields returns a template's kick-off form fields.
 //
-// There is no dedicated route for them: ChecklistTransformer always inlines
-// "prerun" (it is a plain transform key, not a ?with= include), so this
-// fetches the checklist and extracts that array.
+// There is no dedicated route for them: every template the API answers holds
+// "prerun" (it is a plain key, not a ?with= include), so this fetches the
+// checklist and extracts that array.
 // GET /organizations/{org}/checklists/{id}
 func (c *Client) GetKickoffFields(ctx context.Context, org, blueprintID string) ([]KickoffField, error) {
 	var env struct {
@@ -249,9 +327,9 @@ func (c *Client) GetKickoffFields(ctx context.Context, org, blueprintID string) 
 
 // ListAutomations returns a template's automated actions as raw JSON.
 //
-// The API has no GET route for automated-actions (Swagger + api-v2 routes:
-// store/update/destroy only); the checklist transformer always inlines
-// "automated_actions", so this fetches the checklist and extracts that field.
+// The API has no GET route for automated-actions (store, update and destroy
+// only); every template it answers holds "automated_actions", so this fetches
+// the checklist and extracts that field.
 // GET /organizations/{org}/checklists/{checklist_id}
 func (c *Client) ListAutomations(ctx context.Context, org, checklistID string) (json.RawMessage, error) {
 	var env struct {
@@ -340,8 +418,7 @@ func (c *Client) ListOrgTasks(ctx context.Context, org string, o ListOptions) ([
 
 // ListMyTasks lists the caller's tasks. GET /organizations/{org}/me/tasks
 //
-// Absent from the Swagger spec but present in api-v2 routes/api.php
-// (UserTasksController@index) — verified against the API source.
+// Absent from the Swagger spec, but the API has the route.
 func (c *Client) ListMyTasks(ctx context.Context, org string, o ListOptions) ([]Task, *Pagination, error) {
 	return CollectAll[Task](ctx, c, orgPath(org, "me", "tasks"), o)
 }
@@ -426,8 +503,7 @@ func (c *Client) InviteUser(ctx context.Context, org string, payload json.RawMes
 	return doData(ctx, c, http.MethodPost, orgPath(org, "users", "invite"), nil, payload)
 }
 
-// SetUserRole changes a member's role. Body field verified in api-v2
-// (UsersController@updateRole reads request('role')).
+// SetUserRole changes a member's role. The API reads the body field "role".
 // PUT /organizations/{org}/users/{id}/role with {"role": role}
 func (c *Client) SetUserRole(ctx context.Context, org, userID, role string) error {
 	body := struct {
@@ -438,8 +514,7 @@ func (c *Client) SetUserRole(ctx context.Context, org, userID, role string) erro
 }
 
 // DisableUser deactivates a member.
-// DELETE /organizations/{org}/users/{id}/disable — Swagger + api-v2 routes
-// use DELETE here (not PUT/POST).
+// DELETE /organizations/{org}/users/{id}/disable (DELETE, not PUT or POST).
 func (c *Client) DisableUser(ctx context.Context, org, userID string) error {
 	_, err := c.Do(ctx, http.MethodDelete, orgPath(org, "users", userID, "disable"), nil, nil, nil)
 	return err

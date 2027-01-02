@@ -46,8 +46,9 @@ var Events = []string{
 	PreDelete, PostDelete, PreImport, PostImport, SessionStart, ConfigChange, ErrorEvent,
 }
 
-// Payload is the JSON written to hook stdin / POSTed to HTTP hooks. Args is
-// there only for PreComplete and PostComplete:
+// Payload is the JSON written to hook stdin / POSTed to HTTP hooks. Args has
+// blueprint_id when the resource is an automation. For PreComplete and PostComplete
+// it has:
 //
 //   - caller_answer, "approved" or "rejected": what the user answered. Only for
 //     an approval task.

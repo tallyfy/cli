@@ -9,7 +9,7 @@ import (
 
 // --version prints the version line itself, the same as the version command
 // prints it. A version string with template syntax in it must still print as
-// is (tallyfy/work-queue#4437 moved it off cobra's version template).
+// is, so the line does not go through cobra's version template.
 func TestVersionFlagPrintsTheVersionLineAsIs(t *testing.T) {
 	old := version.Version
 	t.Cleanup(func() { version.Version = old })

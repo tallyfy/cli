@@ -38,15 +38,16 @@ func (c *Context) RenderItem(columns []string, row []string, item any) error {
 			if i < len(row) {
 				val = row[i]
 			}
-			fmt.Fprintf(&b, "%s\t%s\n", col, val)
+			fmt.Fprintf(&b, "%s\t%s\n", col, output.Line(val))
 		}
-		_, err := io.WriteString(output.Screen(Stdout), b.String())
+		_, err := io.WriteString(Stdout, b.String())
 		return err
 	}
 	return output.Render(Stdout, c.OutputMode, output.Table{
 		Columns:   columns,
 		Rows:      [][]string{row},
 		JSONItems: []any{item},
+		Single:    true,
 	})
 }
 
@@ -75,8 +76,7 @@ func (c *Context) warnf(format string, a ...any) {
 // DryRunf prints an intended-but-not-executed API action to stdout as one line,
 // prefixed so scripts can detect dry-run output.
 func (c *Context) DryRunf(format string, a ...any) {
-	action := strings.ReplaceAll(fmt.Sprintf(format, a...), "\n", `\n`)
-	_, _ = fmt.Fprintf(output.Screen(Stdout), "[dry-run] %s\n", action)
+	_, _ = fmt.Fprintf(Stdout, "[dry-run] %s\n", output.Line(fmt.Sprintf(format, a...)))
 }
 
 // readInput reads a JSON/CSV payload from a file path, or from stdin when the

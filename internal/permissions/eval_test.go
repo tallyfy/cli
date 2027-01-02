@@ -334,6 +334,54 @@ func TestEvaluateMatrix(t *testing.T) {
 	}
 }
 
+// An ask rule of the managed settings asks, whatever the other settings allow. A
+// managed allow rule answers it, and a deny rule of any settings comes first.
+func TestEvaluateManagedAskRule(t *testing.T) {
+	tok := Token{Resource: "Blueprint", Verb: "delete"}
+	rule := func(scope config.Scope) []Rule { return []Rule{mustRule(t, "Blueprint(delete)", scope)} }
+	managed := rule(config.ScopeManaged)
+	for _, scope := range []config.Scope{config.ScopeUser, config.ScopeProject, config.ScopeLocal, config.ScopeFlags} {
+		if got := Evaluate(Input{Token: tok, Allow: rule(scope), AskRules: managed}); got.Decision != Ask || got.MatchedRule == nil {
+			t.Errorf("managed ask with an allow rule of the %s settings: %+v, want ask", scope, got)
+		}
+		if got := Evaluate(Input{Token: tok, Allow: rule(scope)}); got.Decision != Allow {
+			t.Errorf("an allow rule of the %s settings alone: %+v, want allow", scope, got)
+		}
+		if got := Evaluate(Input{Token: tok, Allow: rule(scope), AskRules: rule(scope)}); got.Decision != Allow {
+			t.Errorf("an allow and an ask rule of the %s settings: %+v, want allow", scope, got)
+		}
+	}
+	if got := Evaluate(Input{Token: tok, Allow: managed, AskRules: managed}); got.Decision != Allow {
+		t.Errorf("managed ask with a managed allow: %+v, want allow", got)
+	}
+	for _, scope := range []config.Scope{config.ScopeManaged, config.ScopeUser, config.ScopeProject} {
+		if got := Evaluate(Input{Token: tok, Allow: managed, AskRules: managed, Deny: rule(scope)}); got.Decision != Deny {
+			t.Errorf("managed ask with a deny rule of the %s settings: %+v, want deny", scope, got)
+		}
+	}
+}
+
+// A command that deletes can have another verb in its token. A deny or ask rule for
+// the delete holds it back too, and an allow rule for the delete does not allow it.
+func TestEvaluateDeleteByItsOtherName(t *testing.T) {
+	in := Input{Token: Token{Resource: "Blueprint", Verb: "automation"}, Deletes: Token{Resource: "automation", Verb: "delete"}, DefaultMode: "allow"}
+	every := []Rule{mustRule(t, "*(delete)", config.ScopeManaged)}
+	deny, ask, allow := in, in, in
+	deny.Deny, ask.AskRules, allow.Allow, allow.DefaultMode = every, every, every, "deny"
+	for want, in := range map[Decision]Input{Deny: deny, Ask: ask} {
+		if got := Evaluate(in); got.Decision != want || got.MatchedRule == nil {
+			t.Errorf("*(delete) = %+v, want %s", got, want)
+		}
+		in.Deletes = Token{}
+		if got := Evaluate(in); got.Decision != Allow {
+			t.Errorf("*(delete) for a command that does not delete = %+v, want allow", got)
+		}
+	}
+	if got := Evaluate(allow); got.Decision != Deny || !got.FromDefault {
+		t.Errorf("an allow rule *(delete) = %+v, want the default mode", got)
+	}
+}
+
 // Answering an approval task completes it. So deny and ask rules for
 // Task(complete) apply to an answer, and an allow rule does not.
 func TestEvaluateAnswerCompletesTheTask(t *testing.T) {

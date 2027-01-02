@@ -58,10 +58,10 @@ func kickoffFixture() []tallyfy.KickoffField {
 			ID: "5c9a3f1e2d8b47a6913e05f8c2b71d4a", Alias: "file-ko-8308347",
 			Label: "FILE KO", FieldType: "file",
 		},
-		// The remaining scalar types. api-v2's full set is text, textarea,
-		// radio, dropdown, multiselect, date, email, file, table,
-		// assignees_form (BaseCapture::$field_types); with these the fixture
-		// covers all ten, so every type has encoder coverage.
+		// The remaining scalar types. The API's full set is text, textarea,
+		// radio, dropdown, multiselect, date, email, file, table and
+		// assignees_form; with these the fixture covers all ten, so every type
+		// has encoder coverage.
 		{
 			ID: "c1f7b2e6a09d4358bb1e7f30d5a86c92", Alias: "ltf-8308348",
 			Label: "LTF KO", FieldType: "textarea",
@@ -121,7 +121,7 @@ func TestResolveKickoffKey(t *testing.T) {
 
 func TestResolveKickoffKeyUnknown(t *testing.T) {
 	// The whole point of the fix: an unrecognised key must fail loudly and
-	// say what IS available, instead of being dropped by api-v2 in silence.
+	// say what IS available, instead of being dropped by the API in silence.
 	_, err := resolveKickoffKey(kickoffFixture(), "bp-123", "manager")
 	msg := wantUsageError(t, err).Error()
 
@@ -201,14 +201,14 @@ func TestEncodeKickoffValue(t *testing.T) {
 			field: "STF KO", raw: "hello", want: "hello",
 		},
 		{
-			// api-v2 accepts an empty value for every type EXCEPT table, and a
+			// The API accepts an empty value for every type EXCEPT table, and a
 			// required field still fails its own required check. The table
 			// exception is pinned by TestEncodeKickoffBlankTableIsOmitted.
 			name:  "empty value stays an empty scalar",
 			field: "DD KO", raw: "", want: "",
 		},
 		{
-			// FormValuesValidator wants BOTH keys, with text matching exactly.
+			// The API wants BOTH keys, with text matching exactly.
 			name:  "dropdown becomes an {id, text} object",
 			field: "DD KO", raw: "YES",
 			want: map[string]any{"id": json.RawMessage("1"), "text": "YES"},
@@ -278,9 +278,8 @@ func TestEncodeKickoffValue(t *testing.T) {
 
 // TestEncodeKickoffValueLengthCap pins the text/textarea length caps
 // (kickoffTextMaxBytes=200, kickoffTextareaMaxBytes=30000), measured in
-// BYTES to match api-v2's FormValuesValidator, which enforces both with raw
-// PHP strlen() rather than a multi-byte-aware rule (see the comment on
-// kickoffLengthCap in kickoff.go for how that was established).
+// BYTES, because that is how the API counts both (see the comment on
+// kickoffTextMaxBytes in kickoff.go).
 func TestEncodeKickoffValueLengthCap(t *testing.T) {
 	byLabel := map[string]tallyfy.KickoffField{}
 	for _, f := range kickoffFixture() {
@@ -451,7 +450,7 @@ func TestEncodeKickoffValueErrors(t *testing.T) {
 
 // TestEncodeKickoffFile pins the wire shape of a file value. It asserts on
 // marshalled JSON rather than the Go value because the wire shape is the whole
-// contract: api-v2 foreachs this value, so what matters is that a list of
+// contract: the API takes a list of objects, so what matters is that a list of
 // objects leaves the CLI, whatever Go type produced it.
 func TestEncodeKickoffFile(t *testing.T) {
 	f := kickoffField(t, "FILE KO")
@@ -504,18 +503,17 @@ func TestEncodeKickoffFile(t *testing.T) {
 			want: `[{"filename":"a.pdf","url":"uploads/a.pdf"}]`,
 		},
 		{
-			// Task::updateCaptureValues passes an already-enriched entry
-			// through untouched when it carries full_url, so url is not
-			// required in that case.
+			// The API stores an entry that already carries full_url as it is, so url
+			// is not required in that case.
 			name: "an already-enriched object with full_url is accepted",
 			raw:  `[{"full_url":"https://api.example.com/uploads/a.pdf","filename":"a.pdf"}]`,
 			want: `[{"filename":"a.pdf","full_url":"https://api.example.com/uploads/a.pdf"}]`,
 		},
 		{
-			// The file arm of FormValuesValidator breaks on empty($values), so
-			// an empty cell clears the field and a required field still fails
-			// its own required check server-side. (table is the one type where
-			// this is NOT true - see TestEncodeKickoffBlankTableIsOmitted.)
+			// The API accepts an empty file value, so an empty cell clears the field
+			// and a required field still fails its own required check server-side.
+			// (table is the one type where this is NOT true - see
+			// TestEncodeKickoffBlankTableIsOmitted.)
 			name: "an empty value stays an empty scalar",
 			raw:  "",
 			want: `""`,
@@ -539,12 +537,8 @@ func TestEncodeKickoffFile(t *testing.T) {
 }
 
 // TestEncodeKickoffFileNeverBareScalar is the regression guard for the defect
-// this encoding exists to fix. A file value sent as a bare string is not a
-// clean 422 - FormValuesValidator has no file arm, so nothing rejects it - it
-// reaches Task::updateCaptureValues, which does `foreach ($payload as $item)`
-// and dies with "foreach() argument must be of type array|object, string
-// given". RunsRepository::captureRunValue foreachs the same value again on the
-// prerun path. So whatever a user types, a non-empty file value must leave as
+// this encoding exists to fix. The API takes a file value only as a list of
+// file objects, so whatever a user types, a non-empty file value must leave as
 // a JSON array whose every entry is an object.
 func TestEncodeKickoffFileNeverBareScalar(t *testing.T) {
 	f := kickoffField(t, "FILE KO")
@@ -575,14 +569,14 @@ func TestEncodeKickoffFileNeverBareScalar(t *testing.T) {
 			}
 			var entries []json.RawMessage
 			if err := json.Unmarshal(b, &entries); err != nil {
-				t.Fatalf("file value %q encoded as %s, which is not a JSON array - api-v2 foreachs this and 500s", raw, b)
+				t.Fatalf("file value %q encoded as %s, which is not a JSON array, and the API takes nothing else", raw, b)
 			}
 			if len(entries) == 0 {
 				t.Fatalf("file value %q encoded as an empty array", raw)
 			}
 			for i, e := range entries {
 				if s := strings.TrimSpace(string(e)); !strings.HasPrefix(s, "{") {
-					t.Errorf("entry %d of %q is %s, want a file object - Arr::has() needs an array, not a scalar", i, raw, e)
+					t.Errorf("entry %d of %q is %s, want a file object", i, raw, e)
 				}
 			}
 		})
@@ -647,10 +641,10 @@ func TestEncodeKickoffScalarTypes(t *testing.T) {
 }
 
 // TestEncodeKickoffOptionIDStaysNumeric pins the wire type of an option id.
-// api-v2 assigns integer option ids and stores whatever it is sent verbatim,
+// The API assigns integer option ids and stores whatever it is sent verbatim,
 // so emitting "1" instead of 1 would store a type that does not match the
-// blueprint's own options. (FormValuesValidator itself accepts either, because
-// PHP casts numeric string array keys, so nothing server-side would complain.)
+// blueprint's own options. (Its check accepts either, so nothing server-side
+// would complain.)
 func TestEncodeKickoffOptionIDStaysNumeric(t *testing.T) {
 	for label, raw := range map[string]string{"DD KO": "YES", "CHECKLIST KO": "CHK 1"} {
 		t.Run(label, func(t *testing.T) {
@@ -859,10 +853,9 @@ func TestEncodePrerunKeysByTimelineID(t *testing.T) {
 }
 
 // A blank cell against a table field must be OMITTED from prerun, not sent as
-// "". FormValuesValidator's table arm is the only one without an
-// empty($values) early-break, so `! is_array("")` is true and api-v2 answers
-// 422 "Invalid table field". An empty list is no better: it fails the
-// count($values) !== count($capture->columns) check instead.
+// "". A table is the one type whose shape the API checks even when the value is
+// empty, so "" answers 422 "Invalid table field". An empty list is no better:
+// it does not have one entry per column.
 func TestEncodeKickoffBlankTableIsOmitted(t *testing.T) {
 	var table tallyfy.KickoffField
 	for _, f := range kickoffFixture() {
@@ -874,7 +867,7 @@ func TestEncodeKickoffBlankTableIsOmitted(t *testing.T) {
 		t.Fatal("fixture has no table field")
 	}
 	if len(table.Columns) == 0 {
-		t.Fatal("the fixture's table field needs columns, or api-v2 skips the check this pins")
+		t.Fatal("the fixture's table field needs columns, or the API skips the check this pins")
 	}
 
 	for _, raw := range []string{"", "   ", "\t"} {
@@ -905,7 +898,7 @@ func TestEncodePrerunDropsBlankTableKeepsOthers(t *testing.T) {
 		t.Errorf("prerun = %#v, want %#v (blank table key dropped, text key kept)", got, want)
 	}
 	if _, present := got["2d16159369e95b1740e24b8d9aaff44b"]; present {
-		t.Error("blank table field is still in the payload; api-v2 answers 422 Invalid table field")
+		t.Error("blank table field is still in the payload; the API answers 422 Invalid table field")
 	}
 }
 
@@ -1032,7 +1025,7 @@ func TestCSVRoundTripToLaunchBody(t *testing.T) {
 	}
 	for i, rec := range rows {
 		name, values := csvRowFields(header, rec, 0)
-		raw, err := kickoffLaunchPayload("bp-123", name, values, resolved, nil)
+		raw, err := kickoffLaunchPayload(launchTarget{blueprint: "bp-123"}, name, values, resolved, nil)
 		if err != nil {
 			t.Fatalf("row %d: kickoffLaunchPayload error: %v", i, err)
 		}

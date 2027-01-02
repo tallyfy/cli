@@ -93,6 +93,21 @@ func TestEmitEnabledViaEnv(t *testing.T) {
 	}
 }
 
+// The variable does not decide for the managed settings.
+func TestEmitManagedSettingBeatsEnv(t *testing.T) {
+	t.Setenv(EnvEnable, "1")
+	for scope, want := range map[config.Scope]int64{config.ScopeManaged: 0, config.ScopeUser: 1} {
+		sink := newSink(t, http.StatusOK)
+		Emit(&config.Resolved{
+			TelemetryEndpoint: sink.srv.URL,
+			Sources:           []config.SourceInfo{{Key: "telemetry.enabled", Value: "false", Scope: scope, File: "settings.json"}},
+		}, testEvent)
+		if got := sink.count.Load(); got != want {
+			t.Errorf("telemetry.enabled false at %s scope: %d posts, want %d", scope, got, want)
+		}
+	}
+}
+
 func TestEmitEnvZeroDoesNotEnable(t *testing.T) {
 	sink := newSink(t, http.StatusOK)
 	t.Setenv(EnvEnable, "0")
