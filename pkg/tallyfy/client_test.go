@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -521,6 +522,24 @@ func TestRawPassthrough(t *testing.T) {
 	}
 	if string(body) != `{"anything":["goes",1]}` {
 		t.Errorf("body = %q (must be undecoded passthrough)", body)
+	}
+}
+
+// A path can have a query of its own, and the query parameters come after it.
+func TestRawQueryInThePath(t *testing.T) {
+	var got []string
+	c := newTestClient(t, -1, func(_ http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+" "+r.URL.RawQuery)
+	})
+	for _, path := range []string{"me", "me?with=groups"} {
+		for _, query := range []url.Values{nil, {"page": {"2"}}} {
+			if _, _, err := c.Raw(context.Background(), http.MethodGet, path, query, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if want := []string{"/me ", "/me page=2", "/me with=groups", "/me with=groups&page=2"}; !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
 	}
 }
 

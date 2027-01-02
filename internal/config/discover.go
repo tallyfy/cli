@@ -86,17 +86,17 @@ func discoverProjectDir(cwd, home string) string {
 
 // managedSettingsFiles returns managed-settings.json plus the
 // managed-settings.d/*.json drop-ins (sorted alphabetically) for every managed
-// dir, in ascending apply order. Missing files and dirs are simply absent.
+// dir, in ascending apply order. A file that is not there is no problem for the
+// loader. A drop-in folder that cannot be listed is returned itself, so that the
+// loader finds out why.
 func managedSettingsFiles() []string {
 	var files []string
 	for _, dir := range managedDirs() {
-		main := filepath.Join(dir, "managed-settings.json")
-		if fi, err := os.Stat(main); err == nil && !fi.IsDir() {
-			files = append(files, main)
-		}
+		files = append(files, filepath.Join(dir, "managed-settings.json"))
 		dropDir := filepath.Join(dir, "managed-settings.d")
 		entries, err := os.ReadDir(dropDir)
 		if err != nil {
+			files = append(files, dropDir)
 			continue
 		}
 		var drops []string

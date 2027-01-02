@@ -81,7 +81,7 @@ func TestJSONEscapesControlCharacters(t *testing.T) {
 	const text, want = "a\x1b\x7f\u0085\u009b\u00e9", `"a\u001b\u007f\u0085\u009b` + "\u00e9\"\n"
 	for _, mode := range []Mode{ModeJSON, ModeNDJSON} {
 		var buf bytes.Buffer
-		err := Render(&buf, mode, Table{JSONItems: []any{text}})
+		err := Render(&buf, mode, Table{JSONItems: []any{text}, Single: true})
 		var got string
 		if err != nil || buf.String() != want || json.Unmarshal(buf.Bytes(), &got) != nil || got != text {
 			t.Errorf("%s: %q (%v), want %q", mode, buf.String(), err, want)
@@ -120,15 +120,38 @@ func TestRenderTableDefaultModeIsTable(t *testing.T) {
 	}
 }
 
-func TestRenderJSONSingleObject(t *testing.T) {
+// A single view prints its object. A list prints an array, with one row too, so
+// that a script reads every list the same way.
+func TestRenderJSONOneItem(t *testing.T) {
+	item := []any{map[string]any{"id": "1", "name": "alpha"}}
+	for name, tc := range map[string]struct {
+		tbl  Table
+		want string
+	}{
+		"single view": {Table{JSONItems: item, Single: true}, "{\n  \"id\": \"1\",\n  \"name\": \"alpha\"\n}\n"},
+		"list":        {Table{JSONItems: item}, "[\n  {\n    \"id\": \"1\",\n    \"name\": \"alpha\"\n  }\n]\n"},
+	} {
+		var buf bytes.Buffer
+		if err := Render(&buf, ModeJSON, tc.tbl); err != nil {
+			t.Fatal(err)
+		}
+		if buf.String() != tc.want {
+			t.Errorf("%s:\n%q\nwant:\n%q", name, buf.String(), tc.want)
+		}
+	}
+}
+
+// A line break or a tab in a cell stays in the cell, so that each row is one line
+// and each value is in its own column.
+func TestTableCellsStayOnOneLine(t *testing.T) {
 	var buf bytes.Buffer
-	tbl := Table{JSONItems: []any{map[string]any{"id": "1", "name": "alpha"}}}
-	if err := Render(&buf, ModeJSON, tbl); err != nil {
+	tbl := Table{Columns: []string{"id", "title"}, Rows: [][]string{{"a\tb", "one\ntwo\r\nthree"}, {"c", "plain"}}}
+	if err := Render(&buf, ModeTable, tbl); err != nil {
 		t.Fatal(err)
 	}
-	want := "{\n  \"id\": \"1\",\n  \"name\": \"alpha\"\n}\n"
+	want := "ID    TITLE\na\\tb  one\\ntwo\\nthree\nc     plain\n"
 	if buf.String() != want {
-		t.Errorf("json single:\n%q\nwant:\n%q", buf.String(), want)
+		t.Errorf("table:\n%q\nwant:\n%q", buf.String(), want)
 	}
 }
 

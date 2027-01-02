@@ -31,4 +31,7 @@ type Table struct {
 	// JSONItems holds one element per row. An element that is a struct prints
 	// only the fields that struct has.
 	JSONItems []any
+	// Single says that the table is the view of one object, which json output
+	// prints by itself. Without it, json output is an array, whatever its length.
+	Single bool
 }

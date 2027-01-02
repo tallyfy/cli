@@ -85,12 +85,20 @@ func exitCodeFor(err error) int {
 	if errors.As(err, &ue) {
 		return ExitUsage
 	}
+	var missing *importMissingError
+	if errors.As(err, &missing) {
+		return ExitValidation
+	}
 	var nt *config.NotTrustedError
 	if errors.As(err, &nt) {
 		return ExitUsage
 	}
 	var nc auth.ErrNoCredential
 	if errors.As(err, &nc) {
+		return ExitAuth
+	}
+	var he *auth.HelperError
+	if errors.As(err, &he) {
 		return ExitAuth
 	}
 	var pd *PermissionDeniedError
@@ -102,7 +110,8 @@ func exitCodeFor(err error) int {
 		return ExitHookBlocked
 	}
 	var bp *BulkPartialError
-	if errors.As(err, &bp) {
+	var np *importNotPublishedError
+	if errors.As(err, &bp) || errors.As(err, &np) {
 		return ExitBulkPartial
 	}
 	var na *NotApprovedError

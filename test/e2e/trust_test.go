@@ -856,8 +856,8 @@ func TestValueForAScript(t *testing.T) {
 }
 
 // A line break or a tab would act in a terminal, so an entry with one has no line
-// for Claude Code. JSON has escapes for both, and none for DEL that the screen
-// keeps. A wide space is text like any other.
+// for Claude Code and no address for Claude Desktop. JSON has escapes for both, and
+// none for DEL that the screen keeps. A wide space is text like any other.
 func TestSnippetWithAControlCharacter(t *testing.T) {
 	ws := newWorkspace(t)
 	writeFile(t, ws.dir, "mcp.json", `{}`)
@@ -874,7 +874,11 @@ func TestSnippetWithAControlCharacter(t *testing.T) {
 	} {
 		for _, server := range []string{`{"type":"http","url":%s}`, `{"type":"stdio","command":%s}`, `{"type":"stdio","command":"npx","args":[%s]}`} {
 			writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":`+fmt.Sprintf(server, tc.text)+`}}`)
-			for client, prints := range map[string]bool{"claude-code": tc.claude, "cursor": tc.json, "claude-desktop": tc.json} {
+			desktop := tc.json
+			if strings.Contains(server, "http") {
+				desktop = tc.claude // the address by itself
+			}
+			for client, prints := range map[string]bool{"claude-code": tc.claude, "cursor": tc.json, "claude-desktop": desktop} {
 				res := runBinary(t, ws.dir, ws.env(), "mcp", "snippet", "x", "--client", client)
 				if refused := res.code == 2 && res.stdout == "" && strings.Contains(res.stderr, "a control character"); refused == prints {
 					t.Errorf("%s in %s for %s: exit = %d, stdout = %q, want a block: %t; stderr=%s", tc.text, server, client, res.code, res.stdout, prints, res.stderr)

@@ -109,7 +109,11 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	cleanPath := strings.TrimLeft(path, "/")
 	u := c.opts.BaseURL + "/" + cleanPath
 	if len(query) > 0 {
-		u += "?" + query.Encode()
+		separator := "?"
+		if strings.Contains(cleanPath, "?") {
+			separator = "&"
+		}
+		u += separator + query.Encode()
 	}
 
 	maxAttempts := c.opts.MaxRetries + 1

@@ -14,8 +14,13 @@ concurrency:
 
 jobs:
   test:
-    name: fmt, vet, test (race+cover)
-    runs-on: ubuntu-latest
+    name: fmt, vet, test (race+cover) ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is only built below. The tests have not run there yet.
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

@@ -25,7 +25,8 @@ func init() {
 ` + "`tallyfy auth login`" + ` and ` + "`tallyfy auth logout`" + `.
 
 Credentials resolve in this order: --api-key flag, TALLYFY_API_TOKEN, the
-auth.apiKeyHelper script, then the token saved by ` + "`tallyfy login`" + `.`,
+auth.apiKeyHelper script, then the token saved by ` + "`tallyfy login`" + `. When your
+organization's managed settings name an auth.apiKeyHelper, its key is always used.`,
 		}
 		cmd.AddCommand(authLoginCmd(), authLogoutCmd(), authStatusCmd())
 		root.AddCommand(cmd)
@@ -53,7 +54,9 @@ The token is validated against GET /me and stored in the OS keychain (or an
 AES-256-GCM encrypted file when no keychain is available).
 
 Non-interactive:
-  echo "$TOKEN" | tallyfy login --stdin`,
+  echo "$TOKEN" | tallyfy login --stdin
+
+With --no-input the command never asks, so it needs the token from a pipe.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, false)
@@ -66,12 +69,15 @@ Non-interactive:
 			}
 			fromStdin, _ := cmd.Flags().GetBool("stdin")
 			noBrowser, _ := cmd.Flags().GetBool("no-browser")
+			noInput, _ := cmd.Flags().GetBool("no-input")
 
 			var token string
 			switch {
-			case fromStdin || !ctx.Interactive:
+			case fromStdin || !stdinIsTerminal():
 				line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 				token = strings.TrimSpace(line)
+			case noInput:
+				return &UsageError{Msg: "--no-input stops the question for a token: pipe one to `tallyfy login --stdin`, or set " + auth.EnvToken}
 			default:
 				loginURL := auth.LoginURL(baseURL)
 				ctx.Infof("Open this URL to create a token, then paste it below:\n  %s\n", loginURL)
@@ -152,7 +158,10 @@ func authStatusCmd() *cobra.Command {
 
 			source := "none"
 			identity := ""
-			if resolveErr == nil && cred != nil {
+			var failed *auth.HelperError
+			if errors.As(resolveErr, &failed) {
+				source, identity = string(auth.SourceHelper), "no token: "+credentialError(ctx.Cfg, resolveErr)
+			} else if resolveErr == nil && cred != nil {
 				source = string(cred.Source)
 				if me, verr := auth.ValidateToken(baseURL, cred.Token); verr == nil {
 					identity = fmt.Sprintf("%s (%s)", me.Email, me.ID.String())
@@ -169,4 +178,18 @@ func authStatusCmd() *cobra.Command {
 			})
 		},
 	}
+}
+
+// credentialError says why a credential source gave no token, and for an
+// auth.apiKeyHelper that failed also what helps. It names the file of the helper when
+// that is a managed one.
+func credentialError(cfg *config.Resolved, err error) string {
+	var failed *auth.HelperError
+	if !errors.As(err, &failed) {
+		return err.Error()
+	}
+	if file := cfg.ManagedFile("auth.apiKeyHelper"); file != "" {
+		return fmt.Sprintf("auth.%v. Your administrator sets that helper in %s, and no other token is used. Ask them to correct it", err, file)
+	}
+	return fmt.Sprintf("auth.%v. Correct that helper, or pass --api-key or set %s", err, auth.EnvToken)
 }

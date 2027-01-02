@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/hooks"
+	"github.com/tallyfy/cli/internal/permissions"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -159,6 +160,11 @@ CSV
   column (if present) sets each process name. Use --dry-run to resolve every
   header and print the exact request body per row without launching anything.
 
+Tags and folders
+  A blueprint can ask for a tag or a folder at each launch. Name them by ID, which
+  ` + "`tallyfy tag list` and `tallyfy folder list --processes`" + ` show. With --from-csv
+  every process gets the same ones.
+
 Idempotency: launch has no dedupe key in v1 - re-running a CSV launches the
 processes again. Guard against duplicates upstream (e.g. track launched rows).`,
 		Args: cobra.NoArgs,
@@ -171,8 +177,11 @@ processes again. Guard against duplicates upstream (e.g. track launched rows).`,
 			if blueprintID == "" {
 				return &UsageError{Msg: "--blueprint is required"}
 			}
+			target := launchTarget{blueprint: blueprintID}
+			target.tags, _ = cmd.Flags().GetStringArray("tag")
+			target.folders, _ = cmd.Flags().GetStringArray("folder")
 			if csvPath, _ := cmd.Flags().GetString("from-csv"); csvPath != "" {
-				return processLaunchBulk(cmd, ctx, org, blueprintID, csvPath)
+				return processLaunchBulk(cmd, ctx, org, target, csvPath)
 			}
 			name, _ := cmd.Flags().GetString("name")
 			fieldFlags, _ := cmd.Flags().GetStringArray("field")
@@ -180,13 +189,15 @@ processes again. Guard against duplicates upstream (e.g. track launched rows).`,
 			if err != nil {
 				return err
 			}
-			return processLaunchSingle(cmd, ctx, org, blueprintID, name, fields)
+			return processLaunchSingle(cmd, ctx, org, target, name, fields)
 		},
 	}
 	cmd.Flags().String("blueprint", "", "blueprint (checklist) ID to launch (required)")
 	cmd.Flags().String("name", "", "process name")
 	cmd.Flags().StringArray("field", nil, "kick-off field as name=value, where name is the field's label, alias or ID (repeatable)")
 	cmd.Flags().String("from-csv", "", "launch one process per row of this CSV file")
+	cmd.Flags().StringArray("tag", nil, "ID of a tag for the process (repeatable)")
+	cmd.Flags().StringArray("folder", nil, "ID of a folder for the process (repeatable)")
 	return cmd
 }
 
@@ -317,18 +328,24 @@ func processExportCmd() *cobra.Command {
 
 // --- launch helpers ---------------------------------------------------------
 
-func processLaunchSingle(cmd *cobra.Command, ctx *Context, org, blueprintID, name string, fields map[string]string) error {
+// launchTarget is what each process of one launch command shares.
+type launchTarget struct {
+	blueprint     string
+	tags, folders []string // IDs
+}
+
+func processLaunchSingle(cmd *cobra.Command, ctx *Context, org string, target launchTarget, name string, fields map[string]string) error {
 	// Resolve and encode before Guard: a typo should fail without firing a
 	// PreLaunch hook for a launch that was never going to happen.
-	resolved, members, err := prepareKickoff(cmd, ctx, org, blueprintID, sortedKeys(fields))
+	resolved, members, err := prepareKickoff(cmd, ctx, org, target.blueprint, sortedKeys(fields))
 	if err != nil {
 		return err
 	}
-	payload, err := kickoffLaunchPayload(blueprintID, name, fields, resolved, members)
+	payload, err := kickoffLaunchPayload(target, name, fields, resolved, members)
 	if err != nil {
 		return err
 	}
-	if err := ctx.Guard("Process", "launch", hooks.PreLaunch, hooks.Payload{Resource: "process", ID: blueprintID}); err != nil {
+	if err := ctx.Guard("Process", "launch", hooks.PreLaunch, hooks.Payload{Resource: "process", ID: target.blueprint}); err != nil {
 		return err
 	}
 	if ctx.DryRun {
@@ -343,7 +360,7 @@ func processLaunchSingle(cmd *cobra.Command, ctx *Context, org, blueprintID, nam
 	return processRenderResult(ctx, p)
 }
 
-func processLaunchBulk(cmd *cobra.Command, ctx *Context, org, blueprintID, csvPath string) error {
+func processLaunchBulk(cmd *cobra.Command, ctx *Context, org string, target launchTarget, csvPath string) error {
 	data, err := readInput(csvPath)
 	if err != nil {
 		return &UsageError{Msg: err.Error()}
@@ -367,7 +384,7 @@ func processLaunchBulk(cmd *cobra.Command, ctx *Context, org, blueprintID, csvPa
 	// The header names the same kick-off fields for every row, so resolve it
 	// ONCE here: one lookup per command, not one per row. An unresolvable
 	// header aborts before any row is launched.
-	resolved, members, err := prepareKickoff(cmd, ctx, org, blueprintID, csvFieldHeaders(header, nameIdx))
+	resolved, members, err := prepareKickoff(cmd, ctx, org, target.blueprint, csvFieldHeaders(header, nameIdx))
 	if err != nil {
 		return err
 	}
@@ -380,7 +397,7 @@ func processLaunchBulk(cmd *cobra.Command, ctx *Context, org, blueprintID, csvPa
 		return err
 	}
 
-	if err := ctx.Guard("Process", "launch", hooks.PreLaunch, hooks.Payload{Resource: "process", ID: blueprintID}); err != nil {
+	if err := ctx.Guard("Process", "launch", hooks.PreLaunch, hooks.Payload{Resource: "process", ID: target.blueprint}); err != nil {
 		return err
 	}
 
@@ -388,7 +405,7 @@ func processLaunchBulk(cmd *cobra.Command, ctx *Context, org, blueprintID, csvPa
 		failed := 0
 		for i, rec := range dataRows {
 			name, fields := csvRowFields(header, rec, nameIdx)
-			payload, perr := kickoffLaunchPayload(blueprintID, name, fields, resolved, members)
+			payload, perr := kickoffLaunchPayload(target, name, fields, resolved, members)
 			if perr != nil {
 				failed++
 				ctx.DryRunf("row %d WOULD FAIL: %s", i+2, perr.Error())
@@ -409,7 +426,7 @@ func processLaunchBulk(cmd *cobra.Command, ctx *Context, org, blueprintID, csvPa
 	for i, rec := range dataRows {
 		rowNum := i + 2 // 1-based, accounting for the header row
 		name, fields := csvRowFields(header, rec, nameIdx)
-		payload, perr := kickoffLaunchPayload(blueprintID, name, fields, resolved, members)
+		payload, perr := kickoffLaunchPayload(target, name, fields, resolved, members)
 		if perr == nil {
 			var p *tallyfy.Process
 			p, perr = ctx.API.LaunchProcess(cmd.Context(), org, payload)
@@ -430,7 +447,7 @@ func processLaunchBulk(cmd *cobra.Command, ctx *Context, org, blueprintID, csvPa
 	}
 	ctx.Infof("launched %d, failed %d (of %d)\n", succeeded, failed, len(dataRows))
 	if succeeded > 0 {
-		ctx.FirePost(hooks.PostLaunch, hooks.Payload{Resource: "process", ID: blueprintID}, "Process", "launch")
+		ctx.FirePost(hooks.PostLaunch, hooks.Payload{Resource: "process", ID: target.blueprint}, "Process", "launch")
 	}
 	if failed > 0 {
 		return &BulkPartialError{Succeeded: succeeded, Failed: failed, Total: len(dataRows)}
@@ -479,6 +496,9 @@ func prepareKickoff(cmd *cobra.Command, ctx *Context, org, blueprintID string, k
 	if len(keys) == 0 {
 		return nil, nil, nil
 	}
+	if err := ctx.stopIfLimitUnreadable(permissions.Token{Resource: "Process", Verb: "launch"}); err != nil {
+		return nil, nil, err
+	}
 	fields, err := ctx.API.GetKickoffFields(cmd.Context(), org, blueprintID)
 	if err != nil {
 		return nil, nil, err
@@ -505,24 +525,30 @@ func prepareKickoff(cmd *cobra.Command, ctx *Context, org, blueprintID string, k
 
 // kickoffLaunchPayload encodes one row/invocation's raw values and builds the
 // launch body from them.
-func kickoffLaunchPayload(blueprintID, name string, fields map[string]string, resolved map[string]tallyfy.KickoffField, members map[string]json.Number) (json.RawMessage, error) {
+func kickoffLaunchPayload(target launchTarget, name string, fields map[string]string, resolved map[string]tallyfy.KickoffField, members map[string]json.Number) (json.RawMessage, error) {
 	prerun, err := encodePrerun(resolved, fields, members)
 	if err != nil {
 		return nil, err
 	}
-	return processLaunchPayload(blueprintID, name, prerun)
+	return processLaunchPayload(target, name, prerun)
 }
 
 // processLaunchPayload builds a createRunInput body: checklist_id (required),
-// optional name, and kick-off values under "prerun", keyed by each field's
+// optional name, tags and folders, and kick-off values under "prerun", keyed by each field's
 // timeline_id (see kickoff.go for why that key is the one that matters).
-func processLaunchPayload(blueprintID, name string, prerun map[string]any) (json.RawMessage, error) {
-	body := map[string]any{"checklist_id": blueprintID}
+func processLaunchPayload(target launchTarget, name string, prerun map[string]any) (json.RawMessage, error) {
+	body := map[string]any{"checklist_id": target.blueprint}
 	if name != "" {
 		body["name"] = name
 	}
 	if len(prerun) > 0 {
 		body["prerun"] = prerun
+	}
+	if len(target.tags) > 0 {
+		body["tags"] = target.tags
+	}
+	if len(target.folders) > 0 {
+		body["folders"] = target.folders
 	}
 	return json.Marshal(body)
 }

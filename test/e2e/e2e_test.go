@@ -5,7 +5,9 @@
 package e2e
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -149,6 +151,11 @@ func (a *mockAPI) handle(w http.ResponseWriter, r *http.Request) {
 		a.completePosts++
 		a.mu.Unlock()
 		writeJSON(w, 200, `{"data":{"id":"task_1","title":"Approve","status":"completed"}}`)
+	case r.Method == "GET" && path == "/organizations/org_test/folders":
+		// Blueprints and processes have folders of their own, and a list holds the
+		// folders of one parent.
+		kind := map[string]string{"": "blueprints", "run": "processes"}[r.FormValue("folder_type")]
+		writeJSON(w, 200, fmt.Sprintf(`{"data":[{"id":"folder_1","name":"%s in %s"}]}`, kind, cmp.Or(r.FormValue("parent_id"), "no folder")))
 	case r.Method == "POST" && path == "/organizations/org_test/tags":
 		writeJSON(w, 422, `{"error":true,"message":"title already taken"}`)
 	default:
@@ -422,17 +429,14 @@ func TestBulkPartialExit9(t *testing.T) {
 
 // TestBulkLaunchResolvesKickoffFieldsOnce covers the data-loss bug this suite
 // exists to prevent: CSV headers naming kick-off fields must reach the API as
-// the fields' timeline_ids (api-v2 matches on timeline_id and silently drops
+// the fields' timeline_ids (the API matches on timeline_id and silently drops
 // anything else), typed per field_type, with ONE field lookup for the batch.
 // TestLaunchFileFieldSendsObjectList checks the shape that actually goes over
 // the wire for a file field, through the compiled binary rather than the
 // encoder alone.
 //
-// A file value sent as the bare URL a user types is not a clean 422: nothing
-// validates it (FormValuesValidator has no file arm), so it reaches
-// Task::updateCaptureValues, whose `foreach ($payload as $item)` dies with
-// "foreach() argument must be of type array|object, string given". That was a
-// hard 500 for anyone filling a file kick-off field in v0.1.1.
+// The API takes a file value only as a list of file objects, so the bare URL a
+// user types has to be wrapped before it is sent.
 func TestLaunchFileFieldSendsObjectList(t *testing.T) {
 	api, srv := newMockAPI()
 	defer srv.Close()
@@ -453,9 +457,9 @@ func TestLaunchFileFieldSendsObjectList(t *testing.T) {
 	body := api.runBodies[0]
 
 	// The bare-scalar form is the bug. Assert on it directly so a regression
-	// names itself rather than showing up as a 500 in production.
+	// names itself rather than showing up as a refused launch.
 	if strings.Contains(body, `"tl_doc":"`) {
-		t.Errorf("file field went out as a bare scalar - this 500s api-v2:\n%s", body)
+		t.Errorf("file field went out as a bare scalar:\n%s", body)
 	}
 	want := `"tl_doc":[{"filename":"signed.pdf","source":"url","url":"https://cdn.example.com/docs/signed.pdf?sig=abc"}]`
 	if !strings.Contains(body, want) {
@@ -464,9 +468,9 @@ func TestLaunchFileFieldSendsObjectList(t *testing.T) {
 }
 
 // A CSV where the table column is sparse must still launch every row. A blank
-// cell used to go out as "", and FormValuesValidator's table arm - the only one
-// with no empty($values) early-break - answers 422 "Invalid table field", so a
-// whole bulk run failed on rows that simply left an optional table blank.
+// cell used to go out as "", and the API answers that with 422 "Invalid table
+// field", so a whole bulk run failed on rows that simply left an optional
+// table blank.
 func TestBulkLaunchOmitsBlankTableCells(t *testing.T) {
 	api, srv := newMockAPI()
 	defer srv.Close()
@@ -497,7 +501,7 @@ func TestBulkLaunchOmitsBlankTableCells(t *testing.T) {
 	}
 	// Row 2 left it blank: the key must be absent, NOT sent as "".
 	if strings.Contains(api.runBodies[1], `"tl_kit"`) {
-		t.Errorf("row 2 still sends the blank table field; api-v2 answers 422 Invalid table field:\n%s", api.runBodies[1])
+		t.Errorf("row 2 still sends the blank table field; the API answers 422 Invalid table field:\n%s", api.runBodies[1])
 	}
 	// ...and the rest of row 2 must still be there.
 	if !strings.Contains(api.runBodies[1], `"tl_dept":"Ops"`) {
@@ -748,6 +752,12 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 		t.Errorf("mcp snippet printed %q, want a line starting %q", res.stdout, want)
 	}
 
+	// A file in the project does not reach an AI client by itself, so the help says
+	// who reads it.
+	if help := run("mcp", "--help"); !strings.Contains(help.stdout, "AI clients do not read") {
+		t.Errorf("mcp --help does not say who reads mcp.json:\n%s", help.stdout)
+	}
+
 	// Only the --client flag's own help counts: the examples above it and
 	// cobra's "(default ...)" note would name a client even if the help did not.
 	help := run("mcp", "snippet", "--help")
@@ -781,6 +791,18 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 		if res := run("mcp", "snippet", "tallyfy", "--client", client); res.code != 0 {
 			t.Errorf("mcp snippet --client %s: exit = %d, want 0; stderr=%s", client, res.code, res.stderr)
 		}
+	}
+}
+
+// An entry written by hand can leave the type out. One with a command runs on the
+// computer, so Claude Desktop needs a config block for it.
+func TestMCPSnippetOfAnEntryWithoutAType(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":{"command":"npx","args":["my-mcp"]}}}`)
+	ws.trust(t)
+	res := ws.run(t, nil, "mcp", "snippet", "x", "--client", "claude-desktop")
+	if res.code != 0 || !strings.Contains(res.stdout, `"command": "npx"`) || !strings.Contains(res.stdout, `"type": "stdio"`) {
+		t.Errorf("exit = %d, want 0 and a config block:\n%s%s", res.code, res.stdout, res.stderr)
 	}
 }
 

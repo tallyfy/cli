@@ -7,8 +7,7 @@ import (
 )
 
 // `tallyfy --version` prints the same line as `tallyfy version` and exits 0.
-// The released v0.1.3 answered it with "unknown flag" and exit 2
-// (owner decision 2026-10-28, tallyfy/work-queue#4280).
+// The released v0.1.3 answered it with "unknown flag" and exit 2.
 func TestVersionFlagMatchesVersionCommand(t *testing.T) {
 	// No request is sent, so the base URL is never dialed.
 	const unused = "http://127.0.0.1:9"
@@ -31,7 +30,7 @@ func TestVersionFlagMatchesVersionCommand(t *testing.T) {
 // The binary must not link the text/template evaluator. A reachable
 // text/template makes the Go linker keep every exported method, and
 // printing --version through a cobra version template made v0.1.4 about
-// 1.8 MB (23 percent) larger (tallyfy/work-queue#4437). The evaluator's
+// 1.8 MB (23 percent) larger. The evaluator's
 // field lookup is linked only when a template can run, so its symbol is
 // the check, and main.main is the control that the symbol table was read.
 func TestBinaryDoesNotLinkTemplateEvaluator(t *testing.T) {

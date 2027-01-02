@@ -64,14 +64,16 @@ tallyfy org use org_abc123
 tallyfy blueprint list
 tallyfy blueprint get bp_123 --output json | jq '.title'
 
-# 4. Act.
-tallyfy process launch --blueprint "Employee Onboarding" --name "Jo Smith"
-tallyfy task list --process run_456
+# 4. Act. --blueprint takes the blueprint's ID.
+tallyfy process launch --blueprint bp_123 --name "Jo Smith"
+tallyfy task list --process run_456 --open
 ```
+
+Name a blueprint by its ID, not by its title. `tallyfy blueprint list` shows each blueprint's ID in the first column, and it is also in the address of the blueprint's page in Tallyfy.
 
 ## What the CLI is for
 
-- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and kick-off fields across. Before it creates anything in another org, it leaves off what that org would refuse, and prints a warning naming each one: users and groups (on the blueprint or a step) who are not in that org, a default tag that org does not have, and step guests who are already members there or whose email is at its single sign-on company domain. Automations are not copied yet.
+- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and the blueprint's own kick-off form across, and points the variables in your texts at the new fields. When the original was published, the import publishes the new blueprint too, and it exits with code 9 when it cannot. Before it creates anything, it looks in the org for the blueprints that a step launches, and for the lists and list columns that a field uses. When the org lacks one of them, the import stops with exit code 7. Only an administrator sees every list, so anybody else gets a warning about a list that they cannot see. The import leaves off an assignee, a guest or a default tag that the org would refuse, and a warning names each one. It does not check a kick-off form that the blueprint borrows from another one, a default folder for its processes, or the member who shares its public kick-off form. A warning names that member. Another warning is about what the file does not hold, such as job titles and tags. Automations are not copied yet. `tallyfy blueprint import --help` says more about each of these. An export says so when the file holds guests' email addresses or webhook addresses, because those should not go into a public repository.
   ```sh
   tallyfy blueprint export bp_123 --org org_sandbox > blueprints/onboarding.json
   tallyfy blueprint import blueprints/onboarding.json --org org_prod --dry-run
@@ -79,13 +81,13 @@ tallyfy task list --process run_456
   ```
 - **Bulk operations.** Launch one process per CSV row, with a dry run first and a clean exit code when some rows fail.
   ```sh
-  tallyfy process launch --blueprint "Onboarding" --from-csv new-hires.csv --dry-run
+  tallyfy process launch --blueprint bp_123 --from-csv new-hires.csv --dry-run
   ```
 - **CI/CD approval gates.** Block a deploy until a human approves a task.
   ```sh
   tallyfy task wait --process "$RUN_ID" --task "VP sign-off" --timeout 2h || exit 1
   ```
-  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed.
+  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed. With a title, `--task` takes the first task in the process's list that has that title, so pass the task ID when a title can repeat.
   To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh
@@ -105,6 +107,10 @@ tallyfy process launch --blueprint bp_123 --name "Release $GIT_TAG" --no-input -
 
 Prefer an **application token** over a personal token for CI. Personal tokens are invalidated when you log out of the Tallyfy web app.
 
+### JSON output
+
+`-o json` prints a list as an array, also when it has one row or none. `tallyfy blueprint get`, `process get`, `task get` and `guest get` print one object. A control character in a value is a JSON escape there, such as `\u001b`.
+
 ### Exit codes
 
 Every command returns a stable exit code, so pipelines can branch on the outcome:
@@ -115,12 +121,12 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 | 1 | Generic error |
 | 2 | Usage or bad flags, or a project value that waits for `tallyfy trust` |
 | 3 | Authentication error |
-| 4 | Blocked by a permission rule |
+| 4 | Blocked by a permission rule, by a limit in the managed settings that cannot be read, or because a `tallyfy api` request names an organization other than the managed `auth.forceOrg` or cannot be read in full |
 | 5 | Not found |
 | 6 | Rate-limited after retries |
-| 7 | Validation error |
+| 7 | Validation error, or an import that needs a blueprint or a list the organization does not have |
 | 8 | Blocked by a hook |
-| 9 | Partial failure in a bulk operation |
+| 9 | Partial failure in a bulk operation, or an import that made the blueprint and could not publish it |
 | 10 | The approval task that `task wait` waited for ended without an approval |
 
 ## Configuration and safety
@@ -143,7 +149,15 @@ A project's `.tallyfy/` folder can come from someone else. Until you run `tallyf
 }
 ```
 
-Permission rules have the form `Resource(verb)`. They cover the commands that work with your Tallyfy data: `blueprint`, `process`, `task`, `user`, `guest`, `group`, `folder`, `tag`, `org list`, `org use`, `whoami` and `api`. They do not cover the commands that set up the CLI itself, such as `login`, `config`, `mcp`, `trust` and `update`. Deny always wins, and an organization can ship non-overridable managed policy.
+Permission rules have the form `Resource(verb)`. They cover the commands that work with your Tallyfy data: `blueprint`, `process`, `task`, `user`, `guest`, `group`, `folder`, `tag`, `org list`, `org use`, `whoami` and `api`. They do not cover the commands that set up the CLI itself, such as `login`, `config`, `mcp`, `trust` and `update`. Deny always wins.
+
+An organization can set rules for everyone who uses a computer, in its managed settings. Nothing loosens what they set:
+
+- A deny rule there blocks, and an ask rule there asks, also when your own settings allow the command. Only an allow rule in the managed settings answers a managed ask rule.
+- With `permissions.allowManagedRulesOnly`, only the allow rules there count. A command that none of them matches is refused. That includes commands that only read, and commands that an ask rule there names.
+- If a limit there cannot be read, such as a deny rule or the whole file, the commands that rules cover stop with exit code 4. The message names the file. `tallyfy doctor`, `config` and `update` still run. A key in `permissions` or `auth` there that this version does not know gets a warning.
+- `auth.forceOrg` is the one organization that commands can act in. For `tallyfy api` it covers the path of the request, and the fields `tenant`, `org` and `organization_id` at every level of its query and of its JSON body. A request that names another organization is refused with exit code 4.
+- `auth.apiKeyHelper` supplies the API token, and `update.channel` is the channel that `tallyfy update` uses. An install that Homebrew manages always uses the stable channel. `telemetry.enabled` and `update.autoUpdate` turn usage telemetry and the daily check for a new version on or off.
 
 Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
 
@@ -154,6 +168,15 @@ A hook gets a JSON event on its standard input. When it runs for `task complete`
 | `caller_answer` | `approved` or `rejected`, the answer you gave with `--approve` or `--reject` | `PreComplete`, `PostComplete` |
 | `task_complete` | `true` or `false`. It is `false` while other people still have to complete the task | `PostComplete` |
 | `is_approved` | `true` or `false`, the answer of the whole task. It is there only once the task has one | `PostComplete` |
+
+Every command that deletes runs the `PreDelete` and `PostDelete` hooks. A hook matcher, a deny rule or an ask rule `*(delete)` covers all of them. Two of these commands also have a name of their own in rules and matchers:
+
+| Command | Rule or matcher | Resource in the event |
+|---------|-----------------|-----------------------|
+| `tallyfy blueprint automation delete` | `Blueprint(automation)` | `automation` |
+| a delete that you send with `tallyfy api` | `Api(request)` | `api`, and the ID is the method and the path |
+
+With a managed `auth.forceOrg`, a deny rule, an ask rule or a delete hook, `tallyfy api` has to read the whole request first. It refuses one whose query or body it cannot read in full, such as a body that is not JSON, with exit code 4.
 
 On Windows, a hook that names a program or a script without a path gets it from your `PATH`, and not from the current folder. For one in the current folder, write `.\name` or its full path. The same goes for `auth.apiKeyHelper`.
 
@@ -181,6 +204,8 @@ Credentials are stored in your OS keychain (macOS Keychain, Windows Credential M
 tallyfy update --check
 tallyfy update
 ```
+
+At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing. An install that Homebrew manages is sent to `brew upgrade`, in the daily message too, and also with `--check` and `--dry-run`. There the CLI looks at the stable channel, whatever `update.channel` says, because Homebrew gets no prerelease.
 
 (If you installed via Homebrew, use `brew upgrade tallyfy/tap/tallyfy` instead.)
 

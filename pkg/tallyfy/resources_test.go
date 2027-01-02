@@ -42,6 +42,41 @@ const onePageMeta = `,"meta":{"pagination":{"total":1,"count":1,"per_page":10,"c
 func listResp(items string) string { return `{"data":` + items + onePageMeta + `}` }
 func itemResp(item string) string  { return `{"data":` + item + `}` }
 
+// A list answers with its columns. The org's own lists of members and guests are not
+// found by their id, and any column of theirs will do. A list that is in neither
+// place is nil, and any other answer is an error.
+func TestFindList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/organizations/org1/lists/") {
+		case "12":
+			_, _ = io.WriteString(w, `{"data":{"id":12,"columns":[{"id":1},{"id":2}]}}`)
+		case "system/guests":
+			_, _ = io.WriteString(w, `{"data":{"id":14}}`)
+		case "15":
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL, Token: testToken, UserAgent: testUA, MaxRetries: -1})
+	for _, tc := range []struct {
+		id               string
+		found, hasColumn bool // column 9
+	}{{"12", true, false}, {"14", true, true}, {"13", false, false}} {
+		list, err := c.FindList(context.Background(), "org1", tc.id)
+		if err != nil || (list != nil) != tc.found {
+			t.Fatalf("list %s = %+v, %v, want found: %t", tc.id, list, err, tc.found)
+		}
+		if list != nil && (!list.HasColumn("1") || list.HasColumn("9") != tc.hasColumn) {
+			t.Errorf("list %s: column 1 = %t, column 9 = %t, want true and %t", tc.id, list.HasColumn("1"), list.HasColumn("9"), tc.hasColumn)
+		}
+	}
+	if list, err := c.FindList(context.Background(), "org1", "15"); err == nil {
+		t.Errorf("list 15 = %+v, want the error of the API", list)
+	}
+}
+
 func TestResourceMethods(t *testing.T) {
 	ctx := context.Background()
 	payload := json.RawMessage(`{"title":"X"}`)
@@ -642,13 +677,13 @@ func TestResourceMethods(t *testing.T) {
 		{
 			name: "ListFolders", resp: listResp(`[{"id":"f1","name":"HR"}]`),
 			invoke: func(c *Client) error {
-				fs, _, err := c.ListFolders(ctx, "org1", ListOptions{})
+				fs, _, err := c.ListFolders(ctx, "org1", ListOptions{Extra: map[string]string{"folder_type": "run"}})
 				if err == nil && (len(fs) != 1 || fs[0].Name != "HR") {
 					return fmt.Errorf("folders = %+v", fs)
 				}
 				return err
 			},
-			wantMethod: "GET", wantPath: "/organizations/org1/folders",
+			wantMethod: "GET", wantPath: "/organizations/org1/folders", wantQuery: map[string]string{"folder_type": "run"},
 		},
 		{
 			name: "CreateFolder", resp: itemResp(`{"id":"f1"}`),
@@ -742,9 +777,9 @@ func TestListMethodsPassListOptions(t *testing.T) {
 	}
 }
 
-// TestGetBlueprintStepsFollowsEveryPage covers tallyfy/work-queue#4260: the
-// steps route pages at 10 by default, so one request lost every step after
-// the first page. Every page must be fetched and joined in order.
+// TestGetBlueprintStepsFollowsEveryPage: the steps route pages at 10 by
+// default, so one request would lose every step after the first page. Every
+// page must be fetched and joined in order.
 func TestGetBlueprintStepsFollowsEveryPage(t *testing.T) {
 	var calls []string
 	c := newTestClient(t, -1, pagedHandler(t, 3, 4, &calls))

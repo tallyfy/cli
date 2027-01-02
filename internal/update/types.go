@@ -1,7 +1,7 @@
 // Package update implements self-update from GitHub Releases (spec §6.11):
 // channel-aware version checks, sha256 verification against checksums.txt,
 // atomic binary replacement (with the Windows .old rename dance), a Homebrew
-// path guard, and a passive once-per-24h update notice that never blocks.
+// path guard, and an update notice that checks at most once in 24 hours.
 //
 // THIS FILE IS THE FROZEN CONTRACT consumed by internal/cli.
 package update
@@ -13,7 +13,8 @@ const (
 )
 
 // EnvNoUpdateCheck disables the passive update notice when set (non-empty,
-// not "0"). Explicit `tallyfy update` still works.
+// not "0"), unless the managed settings set update.autoUpdate. Explicit
+// `tallyfy update` still works.
 const EnvNoUpdateCheck = "TALLYFY_NO_UPDATE_CHECK"
 
 // Channel selects which releases are eligible.

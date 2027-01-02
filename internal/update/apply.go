@@ -21,6 +21,9 @@ import (
 	"github.com/minio/selfupdate"
 )
 
+// brewCommand updates a binary that Homebrew manages.
+const brewCommand = "brew upgrade tallyfy/tap/tallyfy"
+
 // BrewInstallError signals that the running binary is Homebrew-managed and
 // must be updated through brew instead of self-update.
 type BrewInstallError struct {
@@ -28,7 +31,7 @@ type BrewInstallError struct {
 }
 
 func (e *BrewInstallError) Error() string {
-	return fmt.Sprintf("this tallyfy binary is managed by Homebrew (%s); update it with: brew upgrade tallyfy/tap/tallyfy", e.Path)
+	return fmt.Sprintf("this tallyfy binary is managed by Homebrew (%s); update it with: %s", e.Path, brewCommand)
 }
 
 // executablePath resolves the real (symlink-free) path of the running
@@ -53,6 +56,34 @@ func isBrewPath(path string) bool {
 	return false
 }
 
+// Target returns the path of the running binary, which Apply replaces. For a binary
+// that Homebrew manages it returns a BrewInstallError.
+func Target() (string, error) {
+	target, err := executablePath()
+	if err != nil {
+		return "", fmt.Errorf("cannot locate running binary: %w", err)
+	}
+	if isBrewPath(target) {
+		return "", &BrewInstallError{Path: target}
+	}
+	return target, nil
+}
+
+// underHomebrew reports whether Homebrew manages the running binary.
+func underHomebrew() bool {
+	_, err := Target()
+	var brew *BrewInstallError
+	return errors.As(err, &brew)
+}
+
+// Command returns the command that updates the running binary.
+func Command() string {
+	if underHomebrew() {
+		return brewCommand
+	}
+	return "tallyfy update"
+}
+
 // Apply downloads the release asset from res, verifies its sha256 against
 // checksums.txt, extracts the tallyfy binary, and atomically replaces the
 // running executable (keeping <target>.old for rollback until cleanup).
@@ -61,12 +92,9 @@ func Apply(ctx context.Context, res *CheckResult, w io.Writer) error {
 	if res == nil {
 		return errors.New("update: nil check result")
 	}
-	target, err := executablePath()
+	target, err := Target()
 	if err != nil {
-		return fmt.Errorf("cannot locate running binary: %w", err)
-	}
-	if isBrewPath(target) {
-		return &BrewInstallError{Path: target}
+		return err
 	}
 
 	tmpDir, err := os.MkdirTemp("", "tallyfy-update-")

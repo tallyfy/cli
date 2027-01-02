@@ -113,6 +113,17 @@ func renderJSON(v any) string {
 	return string(b)
 }
 
+// ManagedFile returns the file of the managed settings that sets a scalar key, or
+// "" when they do not set it. Nothing else overrides such a value.
+func (r *Resolved) ManagedFile(key string) string {
+	for _, s := range r.Sources {
+		if s.Key == key && s.Scope == ScopeManaged {
+			return s.File
+		}
+	}
+	return ""
+}
+
 // MCPServerOffBy returns the setting that turns the MCP server off, or "" when
 // none does. Names have to match exactly.
 func (r *Resolved) MCPServerOffBy(name string) string {

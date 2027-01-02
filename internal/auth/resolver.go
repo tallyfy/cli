@@ -27,7 +27,8 @@ func NewResolver() Resolver {
 }
 
 // Resolve applies the fixed precedence order; the first present credential
-// wins:
+// wins. An auth.apiKeyHelper of the managed settings comes before all of them,
+// because nothing overrides managed settings.
 //
 //  1. --api-key flag
 //  2. TALLYFY_API_TOKEN environment variable
@@ -42,6 +43,10 @@ func NewResolver() Resolver {
 // helper runs once per invocation so secrets never persist outside the
 // keychain.
 func (r *resolver) Resolve(cfg *config.Resolved, apiKeyFlag string) (*Credential, error) {
+	if cfg != nil && cfg.APIKeyHelperFrom == config.ScopeManaged && cfg.APIKeyHelper != "" {
+		return r.fromHelper(cfg)
+	}
+
 	// 1. Explicit --api-key flag.
 	if apiKeyFlag != "" {
 		return &Credential{Token: apiKeyFlag, Source: SourceFlag}, nil
@@ -61,11 +66,7 @@ func (r *resolver) Resolve(cfg *config.Resolved, apiKeyFlag string) (*Credential
 		}
 	}
 	if cfg != nil && cfg.APIKeyHelper != "" {
-		tok, err := r.runHelper(cfg.APIKeyHelper, cfg.Env)
-		if err != nil {
-			return nil, err // already prefixed "apiKeyHelper failed: ..."
-		}
-		return &Credential{Token: tok, Source: SourceHelper}, nil
+		return r.fromHelper(cfg)
 	}
 
 	// 4. Token stored by `tallyfy login`.
@@ -79,4 +80,13 @@ func (r *resolver) Resolve(cfg *config.Resolved, apiKeyFlag string) (*Credential
 
 	// 5. Nothing found.
 	return nil, ErrNoCredential{}
+}
+
+// fromHelper runs the auth.apiKeyHelper command. Its error is a *HelperError.
+func (r *resolver) fromHelper(cfg *config.Resolved) (*Credential, error) {
+	tok, err := r.runHelper(cfg.APIKeyHelper, cfg.Env)
+	if err != nil {
+		return nil, err
+	}
+	return &Credential{Token: tok, Source: SourceHelper}, nil
 }
