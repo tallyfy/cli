@@ -254,7 +254,7 @@ func TestProcessLaunchPayload(t *testing.T) {
 		},
 		{
 			// prerun is keyed by timeline_id, never by the label or alias the
-			// user typed: api-v2 matches on timeline_id and drops the rest.
+			// user typed: the API matches on timeline_id and drops the rest.
 			name:        "values nested under prerun, keyed by timeline_id",
 			blueprintID: "bp-123",
 			procName:    "Q3 onboarding",

@@ -777,9 +777,9 @@ func TestListMethodsPassListOptions(t *testing.T) {
 	}
 }
 
-// TestGetBlueprintStepsFollowsEveryPage covers tallyfy/work-queue#4260: the
-// steps route pages at 10 by default, so one request lost every step after
-// the first page. Every page must be fetched and joined in order.
+// TestGetBlueprintStepsFollowsEveryPage: the steps route pages at 10 by
+// default, so one request would lose every step after the first page. Every
+// page must be fetched and joined in order.
 func TestGetBlueprintStepsFollowsEveryPage(t *testing.T) {
 	var calls []string
 	c := newTestClient(t, -1, pagedHandler(t, 3, 4, &calls))

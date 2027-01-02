@@ -429,17 +429,14 @@ func TestBulkPartialExit9(t *testing.T) {
 
 // TestBulkLaunchResolvesKickoffFieldsOnce covers the data-loss bug this suite
 // exists to prevent: CSV headers naming kick-off fields must reach the API as
-// the fields' timeline_ids (api-v2 matches on timeline_id and silently drops
+// the fields' timeline_ids (the API matches on timeline_id and silently drops
 // anything else), typed per field_type, with ONE field lookup for the batch.
 // TestLaunchFileFieldSendsObjectList checks the shape that actually goes over
 // the wire for a file field, through the compiled binary rather than the
 // encoder alone.
 //
-// A file value sent as the bare URL a user types is not a clean 422: nothing
-// validates it (FormValuesValidator has no file arm), so it reaches
-// Task::updateCaptureValues, whose `foreach ($payload as $item)` dies with
-// "foreach() argument must be of type array|object, string given". That was a
-// hard 500 for anyone filling a file kick-off field in v0.1.1.
+// The API takes a file value only as a list of file objects, so the bare URL a
+// user types has to be wrapped before it is sent.
 func TestLaunchFileFieldSendsObjectList(t *testing.T) {
 	api, srv := newMockAPI()
 	defer srv.Close()
@@ -460,9 +457,9 @@ func TestLaunchFileFieldSendsObjectList(t *testing.T) {
 	body := api.runBodies[0]
 
 	// The bare-scalar form is the bug. Assert on it directly so a regression
-	// names itself rather than showing up as a 500 in production.
+	// names itself rather than showing up as a refused launch.
 	if strings.Contains(body, `"tl_doc":"`) {
-		t.Errorf("file field went out as a bare scalar - this 500s api-v2:\n%s", body)
+		t.Errorf("file field went out as a bare scalar:\n%s", body)
 	}
 	want := `"tl_doc":[{"filename":"signed.pdf","source":"url","url":"https://cdn.example.com/docs/signed.pdf?sig=abc"}]`
 	if !strings.Contains(body, want) {
@@ -471,9 +468,9 @@ func TestLaunchFileFieldSendsObjectList(t *testing.T) {
 }
 
 // A CSV where the table column is sparse must still launch every row. A blank
-// cell used to go out as "", and FormValuesValidator's table arm - the only one
-// with no empty($values) early-break - answers 422 "Invalid table field", so a
-// whole bulk run failed on rows that simply left an optional table blank.
+// cell used to go out as "", and the API answers that with 422 "Invalid table
+// field", so a whole bulk run failed on rows that simply left an optional
+// table blank.
 func TestBulkLaunchOmitsBlankTableCells(t *testing.T) {
 	api, srv := newMockAPI()
 	defer srv.Close()
@@ -504,7 +501,7 @@ func TestBulkLaunchOmitsBlankTableCells(t *testing.T) {
 	}
 	// Row 2 left it blank: the key must be absent, NOT sent as "".
 	if strings.Contains(api.runBodies[1], `"tl_kit"`) {
-		t.Errorf("row 2 still sends the blank table field; api-v2 answers 422 Invalid table field:\n%s", api.runBodies[1])
+		t.Errorf("row 2 still sends the blank table field; the API answers 422 Invalid table field:\n%s", api.runBodies[1])
 	}
 	// ...and the rest of row 2 must still be there.
 	if !strings.Contains(api.runBodies[1], `"tl_dept":"Ops"`) {

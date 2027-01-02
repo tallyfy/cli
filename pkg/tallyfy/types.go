@@ -98,8 +98,7 @@ type ListOptions struct {
 // Field sets are intentionally lean: the columns the CLI renders plus the
 // identifiers automation needs. A command that renders one of these structs with
 // -o json prints only the fields declared here, so a field that scripts need has
-// to be added. Shapes verified against the live Swagger 2.0 spec
-// (temporary/tallyfy-cli-build/swagger/) and the api-support reference scripts.
+// to be added. Shapes verified against the API's Swagger 2.0 spec.
 
 // Me is the current authenticated user (GET /me).
 type Me struct {
@@ -145,10 +144,9 @@ type KickoffOption struct {
 // KickoffField is one kick-off form field ("prerun") on a blueprint.
 //
 // ID is the field's timeline_id, and it is THE key a launch body's "prerun"
-// object must use: api-v2 resolves each supplied key with
-// allKickOffFields()->firstWhere('timeline_id', $key) and skips anything it
-// cannot find, so a key that is not a timeline_id is dropped silently
-// (App\Http\Requests\Runs\RunRequestValidator::validatePrerun).
+// object must use: the API looks each supplied key up by timeline_id and skips
+// anything it cannot find, so a key that is not a timeline_id is dropped
+// silently.
 type KickoffField struct {
 	ID        string          `json:"id"`
 	Alias     string          `json:"alias"`

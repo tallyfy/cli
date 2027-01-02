@@ -17,8 +17,7 @@ import (
 )
 
 // The steps fixtures were recorded from the staging API on 2026-10-24 for a
-// throwaway 11 step template (tallyfy/work-queue#4260), with the org id,
-// host and user id replaced:
+// throwaway 11 step template, with the org id, host and user id replaced:
 //
 //	testdata/steps-11.json        GET .../steps?per_page=100&page=1, the data array
 //	testdata/steps-11-page1.json  GET .../steps with no per_page, the whole response
@@ -44,10 +43,10 @@ func authorized(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// stepsAPI serves one template's steps the way api-v2 pages them: 10 per
-// page when the request sends no per_page (BaseControllerNew), the page the
-// caller asks for, and meta.pagination in the recorded shape. maxPerPage,
-// when set, caps the page size whatever the caller asks for.
+// stepsAPI serves one template's steps the way the API pages them: 10 per
+// page when the request sends no per_page, the page the caller asks for,
+// and meta.pagination in the recorded shape. maxPerPage, when set, caps the
+// page size whatever the caller asks for.
 type stepsAPI struct {
 	steps      []json.RawMessage
 	maxPerPage int
@@ -201,9 +200,9 @@ func wantFixtureTitles() []string {
 	return out
 }
 
-// TestBlueprintStepsListsEveryStep is tallyfy/work-queue#4260: the steps
-// route answers 10 steps when no per_page is sent, so `blueprint steps`
-// stopped at 10 on an 11 step template.
+// TestBlueprintStepsListsEveryStep: the steps route answers 10 steps when no
+// per_page is sent, so `blueprint steps` has to ask for the rest of an 11 step
+// template.
 func TestBlueprintStepsListsEveryStep(t *testing.T) {
 	_, srv := newStepsAPI(t, 0)
 	res := run(t, srv.URL, "", "blueprint", "steps", fixtureBlueprint, "-o", "json")

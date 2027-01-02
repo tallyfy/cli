@@ -15,9 +15,9 @@ import (
 )
 
 // The template create route (POST /organizations/{org}/checklists) ignores
-// "steps" and "stages": api-v2's Checklist::build keeps only its fillable
-// template fields. So `blueprint import` creates the template first, then its
-// milestones, then each step in order, through the routes that do accept them.
+// "steps" and "stages": it keeps the template's own fields only. So
+// `blueprint import` creates the template first, then its milestones, then
+// each step in order, through the routes that do accept them.
 
 // blueprintStepStripFields are server-managed step fields removed before a
 // step is re-created. checklist_id is replaced by the new blueprint's id,
@@ -29,10 +29,9 @@ var blueprintStepStripFields = []string{
 }
 
 // blueprintCaptureStripFields are server-managed form field (capture) fields.
-// The id matters most: api-v2 reads a capture id as "update this existing
-// field" and skips any id that is not already on the step being saved
-// (CaptureRepository::sync), so sending the exported ids would drop every
-// form field from the new step.
+// The id matters most: the API reads a capture id as "update this existing
+// field" and skips any id that is not already on the step being saved, so
+// sending the exported ids would drop every form field from the new step.
 var blueprintCaptureStripFields = []string{
 	"id", "increment_id", "step_id", "alias", "created_at", "last_updated",
 }
@@ -190,8 +189,7 @@ func parseImportPlan(data []byte) (*importPlan, error) {
 // stripKickoffIDs removes the id from each kick-off field ("prerun"). The
 // template create keeps a kick-off field only when it carries no id: with the
 // exported id it is dropped and the import still answers 201 (measured on
-// staging, tallyfy/work-queue#4261). The server sets the new field's
-// template link and alias itself.
+// staging). The server sets the new field's template link and alias itself.
 func stripKickoffIDs(obj map[string]json.RawMessage) error {
 	raw, ok := obj["prerun"]
 	if !ok || string(bytes.TrimSpace(raw)) == "null" {
@@ -310,7 +308,7 @@ func parseImportStep(raw json.RawMessage, i int) (s importStep, pos float64, ok 
 }
 
 // dropNulls removes keys whose value is JSON null. An exported null means
-// "not set", and api-v2 rejects a present null for its typed step fields
+// "not set", and the API rejects a present null for its typed step fields
 // (boolean, integer, array) that are not marked nullable.
 func dropNulls(m map[string]json.RawMessage) {
 	for k, v := range m {
@@ -647,16 +645,12 @@ func kickoffAnswer(blueprint json.RawMessage) json.RawMessage {
 }
 
 // templateAssigneesEdit is the template edit that saves the blueprint's own
-// users and groups, or nil when it has none. api-v2's template create checks
-// them (org_user, org_group) but does not save them, because
-// Checklist::build keeps only its fillable fields; only a template edit saves
-// them (ChecklistService::editChecklist calls saveAssignees). The create
+// users and groups, or nil when it has none. The API's template create checks
+// them but does not save them; only a template edit saves them. The create
 // still carries them, so one the org would refuse fails there, before
 // anything exists. The edit is partial: it needs the title, and leaves every
-// field it does not name as it is (Checklist::editChecklist fills only what
-// it is sent; assigneesFromPartial keeps a list the body leaves out). An
-// unchanged title leaves the kick-off title alone. The lists are what the
-// cross-org checks kept (tallyfy/work-queue#4436).
+// field it does not name as it is. An unchanged title leaves the kick-off
+// title alone. The lists are what the cross-org checks kept.
 func (p *importPlan) templateAssigneesEdit(title string) json.RawMessage {
 	body := map[string]json.RawMessage{}
 	for _, k := range []string{"users", "groups"} {
@@ -860,10 +854,9 @@ type targetOrg struct {
 	ssoDomains map[string]bool // company domains, set only when single sign-on is on
 }
 
-// readTargetOrg reads only what the checks need. Each list holds what the
-// matching api-v2 rule accepts: org_user and the members list both read the
-// org's membership rows that were not removed, org_group and the groups list
-// the org's groups, and the default_tag rule any tag of the org.
+// readTargetOrg reads only what the checks need. Each list holds what the API
+// accepts in the matching field: the org's members that were not removed, the
+// org's groups, and any tag of the org.
 func readTargetOrg(cctx context.Context, ctx *Context, org string, c importChecks) (*targetOrg, error) {
 	t := &targetOrg{}
 	if c.users || c.guests {
@@ -891,9 +884,9 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 		}
 	}
 	if c.tag {
-		// Without all=true the tags list leaves out the tags api-v2 makes for
-		// processes (titles starting "from:", "task:" or "step:"), and the
-		// default_tag rule accepts those too.
+		// Without all=true the tags list leaves out the tags the API makes for
+		// processes (titles starting "from:", "task:" or "step:"), and a
+		// blueprint's default tag may be one of those too.
 		ts, _, err := ctx.API.ListTags(cctx, org, tallyfy.ListOptions{All: true, Extra: map[string]string{"all": "true"}})
 		if err != nil {
 			return nil, err
@@ -930,7 +923,7 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 }
 
 // guestRefusal says why the org would refuse this guest email on a step, or
-// "" when it would take it. It follows api-v2's ValidGuestEmail, in its
+// "" when it would take it. It checks what the API checks, in the same
 // order: the email is lowercased, then refused when single sign-on is on and
 // the part after the "@" is one of the org's company domains, or when it is
 // a member's email address.

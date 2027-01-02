@@ -54,10 +54,10 @@ Source: https://github.com/tallyfy/cli`,
 	// It is not cobra's Version field: cobra prints anything but its own
 	// "tallyfy version X" line through text/template, and a reachable
 	// text/template makes the linker keep every exported method, about
-	// 1.8 MB more binary (tallyfy/work-queue#4437). The root has no Run, so
-	// cobra answers a bare `tallyfy`, with or without flags, by calling its
-	// help function; that is where --version is answered. --help still wins,
-	// as it did with cobra's own flag, and the help text is unchanged.
+	// 1.8 MB more binary. The root has no Run, so cobra answers a bare
+	// `tallyfy`, with or without flags, by calling its help function; that is
+	// where --version is answered. --help still wins, as it did with cobra's
+	// own flag, and the help text is unchanged.
 	root.Flags().Bool("version", false, "print the version line, the same as the version command, and exit")
 	help := root.HelpFunc()
 	root.SetHelpFunc(func(c *cobra.Command, args []string) {
