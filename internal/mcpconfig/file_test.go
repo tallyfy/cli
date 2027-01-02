@@ -249,6 +249,27 @@ func TestSnippetClaudeDesktop(t *testing.T) {
 	}
 }
 
+// An entry written by hand can leave the type out. One with a command runs on the
+// computer, and one with an address is on the web.
+func TestSnippetWithoutAType(t *testing.T) {
+	local, web := Server{Cmd: "npx", Args: []string{"my-mcp"}}, Server{URL: "https://x.test"}
+	for _, client := range SupportedClients {
+		for _, pair := range [][2]Server{
+			{local, {Type: "stdio", Cmd: local.Cmd, Args: local.Args}},
+			{web, {Type: "http", URL: web.URL}},
+		} {
+			got, gotNote, err := Snippet("linux", client, "x", pair[0])
+			want, wantNote, _ := Snippet("linux", client, "x", pair[1])
+			if err != nil || got != want || gotNote != wantNote {
+				t.Errorf("%s, %+v: snippet = %q with the note %q (%v), want the same as with its type: %q with %q", client, pair[0], got, gotNote, err, want, wantNote)
+			}
+		}
+	}
+	if got, note, _ := Snippet("linux", "claude-desktop", "x", local); !strings.Contains(got, `"command": "npx"`) || note != "" {
+		t.Errorf("Claude Desktop, a server with a command: %q with the note %q, want a config block", got, note)
+	}
+}
+
 func TestSnippetStdioOmitsURL(t *testing.T) {
 	got, _, err := Snippet("linux", "cursor", "local", Server{Type: "stdio", Cmd: "npx", Args: []string{"-y", "my-mcp"}})
 	if err != nil {

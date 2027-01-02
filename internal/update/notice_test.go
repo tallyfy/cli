@@ -2,8 +2,11 @@ package update
 
 import (
 	"bytes"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -81,6 +84,43 @@ func TestMaybeNoticeEnvZeroStillPrints(t *testing.T) {
 	MaybeNotice(noticeCfg(), &buf, "table", false)
 	if buf.String() != wantNotice {
 		t.Errorf("TALLYFY_NO_UPDATE_CHECK=0 must not suppress: got %q", buf.String())
+	}
+}
+
+// The variable does not decide for the managed settings.
+func TestMaybeNoticeManagedSettingBeatsEnv(t *testing.T) {
+	for scope, want := range map[config.Scope]string{config.ScopeManaged: wantNotice, config.ScopeUser: ""} {
+		noticeSetup(t, State{})
+		githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
+		t.Setenv(EnvNoUpdateCheck, "1")
+		cfg := noticeCfg()
+		cfg.Sources = []config.SourceInfo{{Key: "update.autoUpdate", Value: "true", Scope: scope, File: "settings.json"}}
+		var buf bytes.Buffer
+		MaybeNotice(cfg, &buf, "table", false)
+		if buf.String() != want {
+			t.Errorf("update.autoUpdate true at %s scope: got %q, want %q", scope, buf.String(), want)
+		}
+	}
+}
+
+// The daily check does not say who asks. `tallyfy update` may, see TestCheckSendsHeaders.
+func TestMaybeNoticeSendsNoToken(t *testing.T) {
+	noticeSetup(t, State{})
+	t.Setenv("GITHUB_TOKEN", "tok123")
+	var seen []string
+	note := func(r *http.Request) { seen = append(seen, r.URL.Path+r.Header.Get("Authorization")) }
+	githubStub(t, stubRelease("v0.2.0", false, false, true), []map[string]any{stubRelease("v0.2.0", false, false, true)}, note)
+	for channel, path := range map[string]string{"stable": "/repos/tallyfy/cli/releases/latest", "latest": "/repos/tallyfy/cli/releases"} {
+		seen = nil
+		if err := writeState(State{}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := noticeCfg()
+		cfg.UpdateChannel = channel
+		MaybeNotice(cfg, io.Discard, "table", false)
+		if !slices.Equal(seen, []string{path}) {
+			t.Errorf("%s channel: asked %q, want only %s and no token", channel, seen, path)
+		}
 	}
 }
 

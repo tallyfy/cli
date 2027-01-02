@@ -5,7 +5,9 @@
 package e2e
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -149,6 +151,11 @@ func (a *mockAPI) handle(w http.ResponseWriter, r *http.Request) {
 		a.completePosts++
 		a.mu.Unlock()
 		writeJSON(w, 200, `{"data":{"id":"task_1","title":"Approve","status":"completed"}}`)
+	case r.Method == "GET" && path == "/organizations/org_test/folders":
+		// Blueprints and processes have folders of their own, and a list holds the
+		// folders of one parent.
+		kind := map[string]string{"": "blueprints", "run": "processes"}[r.FormValue("folder_type")]
+		writeJSON(w, 200, fmt.Sprintf(`{"data":[{"id":"folder_1","name":"%s in %s"}]}`, kind, cmp.Or(r.FormValue("parent_id"), "no folder")))
 	case r.Method == "POST" && path == "/organizations/org_test/tags":
 		writeJSON(w, 422, `{"error":true,"message":"title already taken"}`)
 	default:
@@ -787,6 +794,18 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 		if res := run("mcp", "snippet", "tallyfy", "--client", client); res.code != 0 {
 			t.Errorf("mcp snippet --client %s: exit = %d, want 0; stderr=%s", client, res.code, res.stderr)
 		}
+	}
+}
+
+// An entry written by hand can leave the type out. One with a command runs on the
+// computer, so Claude Desktop needs a config block for it.
+func TestMCPSnippetOfAnEntryWithoutAType(t *testing.T) {
+	ws := newWorkspace(t)
+	writeFile(t, ws.dir, "mcp.json", `{"mcpServers":{"x":{"command":"npx","args":["my-mcp"]}}}`)
+	ws.trust(t)
+	res := ws.run(t, nil, "mcp", "snippet", "x", "--client", "claude-desktop")
+	if res.code != 0 || !strings.Contains(res.stdout, `"command": "npx"`) || !strings.Contains(res.stdout, `"type": "stdio"`) {
+		t.Errorf("exit = %d, want 0 and a config block:\n%s%s", res.code, res.stdout, res.stderr)
 	}
 }
 

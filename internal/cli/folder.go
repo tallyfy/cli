@@ -26,8 +26,13 @@ func init() {
 func folderListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List folders",
-		Args:  cobra.NoArgs,
+		Short: "List the folders of blueprints, or of processes with --processes",
+		Long: `List the folders of blueprints. Processes have folders of their own, and
+--processes lists those. A folder inside another one shows only with --parent.`,
+		Example: `  tallyfy folder list
+  tallyfy folder list --processes              # the IDs that "process launch --folder" takes
+  tallyfy folder list --processes --parent <folderID>`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, org, err := folderContext(cmd)
 			if err != nil {
@@ -38,7 +43,14 @@ func folderListCmd() *cobra.Command {
 			}
 			all, _ := cmd.Flags().GetBool("all")
 			limit, _ := cmd.Flags().GetInt("limit")
-			folders, _, err := ctx.API.ListFolders(cmd.Context(), org, tallyfy.ListOptions{All: all, Limit: limit})
+			opts := tallyfy.ListOptions{All: all, Limit: limit, Extra: map[string]string{}}
+			if processes, _ := cmd.Flags().GetBool("processes"); processes {
+				opts.Extra["folder_type"] = "run"
+			}
+			if parent, _ := cmd.Flags().GetString("parent"); parent != "" {
+				opts.Extra["parent_id"] = parent
+			}
+			folders, _, err := ctx.API.ListFolders(cmd.Context(), org, opts)
 			if err != nil {
 				return err
 			}
@@ -53,6 +65,8 @@ func folderListCmd() *cobra.Command {
 			return ctx.RenderList(cols, rows, items)
 		},
 	}
+	cmd.Flags().Bool("processes", false, "list the folders of processes, not those of blueprints")
+	cmd.Flags().String("parent", "", "list the folders inside this folder ID")
 	cmd.Flags().Bool("all", false, "fetch every page (default: first page only)")
 	cmd.Flags().Int("limit", 0, "maximum folders to return (0 = server default page)")
 	return cmd

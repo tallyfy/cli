@@ -39,7 +39,8 @@ var ciEnvVars = []string{"CI", "GITHUB_ACTIONS", "TF_BUILD", "JENKINS_URL"}
 //
 //   - not --quiet, and output mode is "table" (never pollute machine output)
 //   - update.autoUpdate is enabled in settings
-//   - TALLYFY_NO_UPDATE_CHECK is unset (or "0")
+//   - TALLYFY_NO_UPDATE_CHECK is unset (or "0"), or the managed settings decide
+//     update.autoUpdate
 //   - not in CI (CI, GITHUB_ACTIONS, TF_BUILD, JENKINS_URL all absent)
 //   - stderr is a TTY
 //   - this is a release build (version != "dev")
@@ -50,7 +51,7 @@ func MaybeNotice(cfg *config.Resolved, w io.Writer, outputMode string, quiet boo
 	if quiet || outputMode != "table" || cfg == nil || !cfg.UpdateAutoUpdate {
 		return
 	}
-	if v := os.Getenv(EnvNoUpdateCheck); v != "" && v != "0" {
+	if v := os.Getenv(EnvNoUpdateCheck); v != "" && v != "0" && cfg.ManagedFile("update.autoUpdate") == "" {
 		return
 	}
 	for _, name := range ciEnvVars {
@@ -76,7 +77,7 @@ func MaybeNotice(cfg *config.Resolved, w io.Writer, outputMode string, quiet boo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), noticeCheckTimeout)
 	defer cancel()
-	if res, err := Check(ctx, version.Version, Channel(cfg.UpdateChannel)); err == nil {
+	if res, err := check(ctx, version.Version, Channel(cfg.UpdateChannel), ""); err == nil {
 		st.LatestSeen = res.Latest
 		_ = writeState(st)
 	}

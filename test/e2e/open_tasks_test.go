@@ -53,6 +53,27 @@ func TestTaskListOpen(t *testing.T) {
 	}
 }
 
+// Processes have folders of their own, and `process launch --folder` takes the ID of
+// one of those, so `folder list` can show them.
+func TestFolderListOfProcesses(t *testing.T) {
+	_, srv := newMockAPI()
+	defer srv.Close()
+	for args, want := range map[string]string{
+		"":                              "blueprints in no folder",
+		"--processes":                   "processes in no folder",
+		"--processes --parent folder_7": "processes in folder_7",
+		"--parent folder_7 --limit 5":   "blueprints in folder_7",
+	} {
+		res := run(t, srv.URL, "", append([]string{"folder", "list"}, strings.Fields(args)...)...)
+		if res.code != 0 || !strings.Contains(res.stdout, want) {
+			t.Errorf("folder list %s: exit = %d, want 0 and %q:\n%s%s", args, res.code, want, res.stdout, res.stderr)
+		}
+	}
+	if help := run(t, srv.URL, "", "process", "launch", "--help"); !strings.Contains(help.stdout, "`tallyfy folder list --processes`") {
+		t.Errorf("the help of process launch does not say where the ID of a folder comes from:\n%s", help.stdout)
+	}
+}
+
 // A blueprint can make the launcher pick a tag or a folder, so launch sends the ones
 // you name, for one process and for each row of a CSV file.
 func TestProcessLaunchWithTagAndFolder(t *testing.T) {

@@ -161,8 +161,8 @@ CSV
 
 Tags and folders
   A blueprint can ask for a tag or a folder at each launch. Name them by ID, which
-  ` + "`tallyfy tag list` and `tallyfy folder list`" + ` show. With --from-csv every process
-  gets the same ones.
+  ` + "`tallyfy tag list` and `tallyfy folder list --processes`" + ` show. With --from-csv
+  every process gets the same ones.
 
 Idempotency: launch has no dedupe key in v1 - re-running a CSV launches the
 processes again. Guard against duplicates upstream (e.g. track launched rows).`,

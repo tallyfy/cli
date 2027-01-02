@@ -116,6 +116,12 @@ func Remove(f *File, name string) bool {
 // The note is for the user, and "" when there is nothing to say. Unknown clients
 // are an error listing the supported ones.
 func Snippet(goos, client, name string, s Server) (snippet, note string, err error) {
+	if s.Type == "" { // a hand-written entry can leave it out
+		s.Type = "http"
+		if s.Cmd != "" {
+			s.Type = "stdio"
+		}
+	}
 	switch client {
 	case "claude-code":
 		if s.Type == "stdio" {
