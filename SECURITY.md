@@ -26,6 +26,18 @@ tallyfy update
 - API tokens are stored in your operating system keychain (macOS Keychain, Windows Credential Manager, libsecret on Linux) under the service name `com.tallyfy.cli`.
 - On machines without a keychain (for example, a headless Linux box with no libsecret or D-Bus), the CLI falls back to an AES-256-GCM encrypted file at `~/.tallyfy/credentials.enc`, with its key stored `0600` alongside. This protects against a casual read of the file, not against an attacker who already controls your account. Prefer a real keychain, or supply the token through `TALLYFY_API_TOKEN` or an `apiKeyHelper` script backed by a secret manager.
 - Tokens are never written to a settings file, and they are redacted in `--verbose` output and telemetry.
+- When your organization's managed settings name an `auth.apiKeyHelper`, its token is always the one in use.
+
+## What managed settings decide
+
+An administrator can put a `managed-settings.json` in a system folder of a computer. `tallyfy config list --show-sources` names the file. Nothing overrides what it sets, and it needs no trust.
+
+- `permissions.deny` blocks a command, and `permissions.ask` asks first. Your own allow rules do not change that. Only an allow rule in the managed settings answers a managed ask rule. `--yes` counts as your answer, as it does for every ask rule.
+- A managed deny or ask rule that cannot be read stops every command that permission rules cover, with exit code 4. The message names the rule and the file. `tallyfy doctor`, `tallyfy config` and `tallyfy update` still run.
+- `permissions.defaultMode` decides only for a command that no rule matches, so your own allow rules still count. To use the managed allow rules only, set `permissions.allowManagedRulesOnly`.
+- `auth.forceOrg` is the one organization that commands can act in. `tallyfy api` refuses a path that names another one.
+- `auth.apiKeyHelper` supplies the API token.
+- `update.channel` is the channel that `tallyfy update` installs from.
 
 ## Settings that wait for trust
 

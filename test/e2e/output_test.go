@@ -179,3 +179,12 @@ func TestFailingKeyHelperExitCode(t *testing.T) {
 		t.Errorf("exit = %d, want 3 and the reason; stderr=%s", res.code, res.stderr)
 	}
 }
+
+// In the help, text in backticks in a flag's description becomes the name of its
+// value.
+func TestHelpNamesTheValueOfOrg(t *testing.T) {
+	help := run(t, "http://127.0.0.1:9", "", "--help").stdout
+	if !strings.Contains(help, "--org string ") || !strings.Contains(help, "tallyfy org use") {
+		t.Errorf("the help of --org should name a string and `tallyfy org use`: %s", help)
+	}
+}

@@ -42,12 +42,12 @@
         "ask": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Rules that prompt interactively (deny in non-interactive runs unless --yes). A rule for Task(complete) also applies to Task(approve) and Task(reject)."
+          "description": "Rules that prompt interactively (deny in non-interactive runs unless --yes). A rule in the managed settings asks also when another file allows the command. Only a managed allow rule answers it. A rule for Task(complete) also applies to Task(approve) and Task(reject)."
         },
         "deny": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Rules to block. Wildcards allowed, e.g. \"*(delete)\". A rule for Task(complete) also applies to Task(approve) and Task(reject)."
+          "description": "Rules to block. Wildcards allowed, e.g. \"*(delete)\". When a deny or ask rule in the managed settings cannot be read, every command that rules cover stops. A rule for Task(complete) also applies to Task(approve) and Task(reject)."
         },
         "allowManagedRulesOnly": {
           "type": "boolean",
@@ -110,11 +110,11 @@
         },
         "apiKeyHelper": {
           "type": "string",
-          "description": "Shell command line that prints a token on stdout. Ignored in --settings. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one, or your own helper is the same command line. `tallyfy doctor` does not stop. Where another command would, it shows the credential as `fail` and does not check your own sign-in."
+          "description": "Shell command line that prints a token on stdout. In the managed settings it always supplies the token. Ignored in --settings. On Windows, a program without a path comes from PATH, and not from the current folder. For one in the current folder, write .\\name or its full path. In a project or local file it applies only after `tallyfy trust`. Until then, a command that needs a token stops, unless --api-key or TALLYFY_API_TOKEN supplies one, or your own helper is the same command line. `tallyfy doctor` does not stop. Where another command would, it shows the credential as `fail` and does not check your own sign-in."
         },
         "forceOrg": {
           "type": "string",
-          "description": "Managed scope only: pin the organization for every command."
+          "description": "Managed scope only: the one organization that commands can act in. `tallyfy api` refuses a path that names another one."
         }
       }
     },
@@ -134,12 +134,12 @@
         "channel": {
           "type": "string",
           "enum": ["stable", "latest"],
-          "description": "Releases that `tallyfy update` installs. In a project or local file it applies only after `tallyfy trust`.",
+          "description": "Releases that `tallyfy update` installs. In the managed settings nothing overrides it. In a project or local file it applies only after `tallyfy trust`.",
           "default": "stable"
         },
         "autoUpdate": {
           "type": "boolean",
-          "description": "Look for a newer release once a day, and say so when there is one. Before `tallyfy trust`, a project or local file can only turn it off.",
+          "description": "Look for a newer release once a day at a terminal, and say so when there is one. The CLI asks GitHub for that. Before `tallyfy trust`, a project or local file can only turn it off.",
           "default": true
         }
       }

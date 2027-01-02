@@ -37,7 +37,7 @@ Source: https://github.com/tallyfy/cli`,
 	root.SetErr(Stderr)
 
 	pf := root.PersistentFlags()
-	pf.String("org", "", "organization ID (overrides settings and `tallyfy org use`)")
+	pf.String("org", "", "organization ID (overrides settings and 'tallyfy org use')")
 	pf.StringP("output", "o", "", "output format: table|json|csv|ndjson")
 	pf.Bool("json", false, "shorthand for -o json")
 	pf.BoolP("quiet", "q", false, "suppress non-essential output")
