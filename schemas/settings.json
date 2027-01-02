@@ -47,11 +47,11 @@
         "deny": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Rules to block. Wildcards allowed, e.g. \"*(delete)\". When a deny or ask rule in the managed settings cannot be read, every command that rules cover stops. A rule for Task(complete) also applies to Task(approve) and Task(reject)."
+          "description": "Rules to block. Wildcards allowed, e.g. \"*(delete)\", which covers every delete. When a limit in the managed settings cannot be read, such as this list, every command that rules cover stops. A rule for Task(complete) also applies to Task(approve) and Task(reject)."
         },
         "allowManagedRulesOnly": {
           "type": "boolean",
-          "description": "Managed scope only: ignore all non-managed allow rules (lockdown). Never applies from another file, trusted or not."
+          "description": "Managed scope only: count the managed allow rules and no others. A command that none of them matches is refused, also when it only reads or when a managed ask rule names it. Never applies from another file, trusted or not."
         }
       }
     },
@@ -80,7 +80,7 @@
           "properties": {
             "matcher": {
               "type": "string",
-              "description": "Resource(verb) matcher, with the verbs of the permission rules; empty or \"*\" matches all. Task(complete) also matches Task(approve) and Task(reject)."
+              "description": "Resource(verb) matcher, with the verbs of the permission rules; empty or \"*\" matches all. \"*(delete)\" matches every delete. Task(complete) also matches Task(approve) and Task(reject)."
             },
             "type": {
               "type": "string",
@@ -114,14 +114,14 @@
         },
         "forceOrg": {
           "type": "string",
-          "description": "Managed scope only: the one organization that commands can act in. `tallyfy api` refuses a path that names another one."
+          "description": "Managed scope only: the one organization that commands can act in. `tallyfy api` refuses a request that names another one in its path, or in the field tenant, org or organization_id of its query or of a JSON body."
         }
       }
     },
     "telemetry": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS. Before `tallyfy trust`, a project or local file can only turn it off.",
+      "description": "Usage telemetry. Off by default. When enabled, emits only command name, duration, exit code, version, and OS. In the managed settings nothing overrides it. Before `tallyfy trust`, a project or local file can only turn it off.",
       "properties": {
         "enabled": { "type": "boolean", "default": false },
         "endpoint": { "type": "string", "format": "uri" }
@@ -139,7 +139,7 @@
         },
         "autoUpdate": {
           "type": "boolean",
-          "description": "Look for a newer release once a day at a terminal, and say so when there is one. The CLI asks GitHub for that. Before `tallyfy trust`, a project or local file can only turn it off.",
+          "description": "Look for a newer release once a day at a terminal, and say so when there is one. The CLI asks GitHub for that. In the managed settings nothing overrides it. Before `tallyfy trust`, a project or local file can only turn it off.",
           "default": true
         }
       }

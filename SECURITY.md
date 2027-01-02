@@ -30,14 +30,16 @@ tallyfy update
 
 ## What managed settings decide
 
-An administrator can put a `managed-settings.json` in a system folder of a computer. `tallyfy config list --show-sources` names the file. Nothing overrides what it sets, and it needs no trust.
+An administrator can put a `managed-settings.json` in a system folder of a computer. `tallyfy config list --show-sources` names the file. Nothing loosens what it sets, and it needs no trust.
 
 - `permissions.deny` blocks a command, and `permissions.ask` asks first. Your own allow rules do not change that. Only an allow rule in the managed settings answers a managed ask rule. `--yes` counts as your answer, as it does for every ask rule.
-- A managed deny or ask rule that cannot be read stops every command that permission rules cover, with exit code 4. The message names the rule and the file. `tallyfy doctor`, `tallyfy config` and `tallyfy update` still run.
-- `permissions.defaultMode` decides only for a command that no rule matches, so your own allow rules still count. To use the managed allow rules only, set `permissions.allowManagedRulesOnly`.
-- `auth.forceOrg` is the one organization that commands can act in. `tallyfy api` refuses a path that names another one.
+- When a limit there cannot be read, every command that permission rules cover stops with exit code 4. The message names the file and what is wrong. That holds for the file as a whole, for `auth.forceOrg`, and for everything in `permissions` but the allow rules. `tallyfy doctor`, `tallyfy config` and `tallyfy update` still run.
+- `permissions.defaultMode` decides only for a command that no rule matches, so your own allow rules still count.
+- `permissions.allowManagedRulesOnly` makes the managed allow rules the only ones that count. A command that none of them matches is refused. That includes commands that only read, such as `tallyfy blueprint list`, and commands that a managed ask rule names.
+- `auth.forceOrg` is the one organization that commands can act in. `tallyfy api` refuses a request that names another one in its path, or in the field `tenant`, `org` or `organization_id` of its query or of a JSON body.
 - `auth.apiKeyHelper` supplies the API token.
 - `update.channel` is the channel that `tallyfy update` installs from.
+- `telemetry.enabled` turns usage telemetry on or off, and `update.autoUpdate` the daily check for a new version. Their environment variables do not change that.
 
 ## Settings that wait for trust
 
