@@ -314,38 +314,35 @@ func TestL6SplitCSV(t *testing.T) {
 
 // --- task.go ---------------------------------------------------------------------
 
-func TestFindTasks(t *testing.T) {
+func TestFindTask(t *testing.T) {
 	fixture := []tallyfy.Task{
 		{ID: "task-aaa", Title: "Approve deploy", Status: "active"},
 		{ID: "task-bbb", Title: "Sign contract", Status: "completed"},
-		{ID: "task-ccc", Title: "Sign Contract", Status: "active"},
 	}
-	archived := []tallyfy.Task{
-		{ID: "task-old", Title: "Approve deploy", ArchivedAt: strPtr("2026-12-01T11:00:00Z")},
-		{ID: "task-older", Title: "Approve deploy", ArchivedAt: strPtr("2026-12-01T11:00:00Z")},
-	}
-	for _, tc := range []struct {
-		name, sel string
+	tests := []struct {
+		name      string
 		tasks     []tallyfy.Task
-		wantIDs   []string
+		sel       string
+		wantID    string
+		wantFound bool
 	}{
-		{"one ID, also when its title is there twice", "task-bbb", fixture, []string{"task-bbb"}},
-		{"a title in another case", "APPROVE DEPLOY", fixture, []string{"task-aaa"}},
-		{"a title that two tasks have", "Sign contract", fixture, []string{"task-bbb", "task-ccc"}},
-		{"an ID in another case", "TASK-AAA", fixture, nil},
-		{"no match", "does-not-exist", fixture, nil},
-		{"archived tasks before one that is not", "Approve deploy", slices.Concat(archived, fixture), []string{"task-aaa"}},
-		{"only archived tasks", "Approve deploy", archived, []string{"task-old", "task-older"}},
-		{"an archived task by its ID", "task-old", slices.Concat(fixture, archived), []string{"task-old"}},
-		{"no tasks", "task-aaa", nil, nil},
-	} {
+		{name: "match by exact ID", tasks: fixture, sel: "task-bbb", wantID: "task-bbb", wantFound: true},
+		{name: "match by title case-insensitively", tasks: fixture, sel: "APPROVE DEPLOY", wantID: "task-aaa", wantFound: true},
+		{name: "ID match is case-sensitive", tasks: fixture, sel: "TASK-AAA", wantFound: false},
+		{name: "no match", tasks: fixture, sel: "does-not-exist", wantFound: false},
+		{name: "empty task list", tasks: nil, sel: "task-aaa", wantFound: false},
+	}
+	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var ids []string
-			for _, task := range findTasks(tc.tasks, tc.sel) {
-				ids = append(ids, task.ID)
+			got, found := findTask(tc.tasks, tc.sel)
+			if found != tc.wantFound {
+				t.Fatalf("found = %v, want %v", found, tc.wantFound)
 			}
-			if !slices.Equal(ids, tc.wantIDs) {
-				t.Errorf("got %q, want %q", ids, tc.wantIDs)
+			if tc.wantFound && got.ID != tc.wantID {
+				t.Errorf("got task %q, want %q", got.ID, tc.wantID)
+			}
+			if !tc.wantFound && (got.ID != "" || got.Title != "") {
+				t.Errorf("no-match should return the zero task, got %+v", got)
 			}
 		})
 	}
