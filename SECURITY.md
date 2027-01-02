@@ -39,7 +39,7 @@ An administrator can put a `managed-settings.json` in a system folder of a compu
 - `permissions.allowManagedRulesOnly` makes the managed allow rules the only ones that count. A command that none of them matches is refused. That includes commands that only read, such as `tallyfy blueprint list`, and commands that a managed ask rule names.
 - `auth.forceOrg` is the one organization that commands can act in. `tallyfy api` refuses a request that names another one in its path, or in the field `tenant`, `org` or `organization_id` at any level of its query or of its JSON body. It also refuses a request whose query or body it cannot read in full. That part holds with a deny rule, an ask rule or a delete hook too.
 - `auth.apiKeyHelper` supplies the API token.
-- `update.channel` is the channel that `tallyfy update` installs from.
+- `update.channel` is the channel that `tallyfy update` installs from. An install that Homebrew manages always gets the stable channel.
 - `telemetry.enabled` turns usage telemetry on or off, and `update.autoUpdate` the daily check for a new version. Their environment variables do not change that.
 
 ## Settings that wait for trust

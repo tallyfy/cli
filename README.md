@@ -157,7 +157,7 @@ An organization can set rules for everyone who uses a computer, in its managed s
 - With `permissions.allowManagedRulesOnly`, only the allow rules there count. A command that none of them matches is refused. That includes commands that only read, and commands that an ask rule there names.
 - If a limit there cannot be read, such as a deny rule or the whole file, the commands that rules cover stop with exit code 4. The message names the file. `tallyfy doctor`, `config` and `update` still run. A key in `permissions` or `auth` there that this version does not know gets a warning.
 - `auth.forceOrg` is the one organization that commands can act in. For `tallyfy api` it covers the path of the request, and the fields `tenant`, `org` and `organization_id` at every level of its query and of its JSON body. A request that names another organization is refused with exit code 4.
-- `auth.apiKeyHelper` supplies the API token, and `update.channel` is the channel that `tallyfy update` uses. `telemetry.enabled` and `update.autoUpdate` turn usage telemetry and the daily check for a new version on or off.
+- `auth.apiKeyHelper` supplies the API token, and `update.channel` is the channel that `tallyfy update` uses. An install that Homebrew manages always uses the stable channel. `telemetry.enabled` and `update.autoUpdate` turn usage telemetry and the daily check for a new version on or off.
 
 Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
 
@@ -205,7 +205,7 @@ tallyfy update --check
 tallyfy update
 ```
 
-At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing. An install that Homebrew manages is sent to `brew upgrade`, in the daily message too, and also with `--check` and `--dry-run`.
+At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing. An install that Homebrew manages is sent to `brew upgrade`, in the daily message too, and also with `--check` and `--dry-run`. There the CLI looks at the stable channel, whatever `update.channel` says, because Homebrew gets no prerelease.
 
 (If you installed via Homebrew, use `brew upgrade tallyfy/tap/tallyfy` instead.)
 
