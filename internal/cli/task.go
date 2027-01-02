@@ -121,7 +121,7 @@ deleted, and the tasks of a cancelled or archived process.`,
 	cmd.Flags().String("process", "", "list tasks in this process (run) ID")
 	cmd.Flags().Bool("mine", false, "list only tasks assigned to you")
 	cmd.Flags().String("user", "", "list tasks owned by this user ID")
-	cmd.Flags().Bool("open", false, "list only tasks that are not completed, skipped, deleted or cancelled, from every page")
+	cmd.Flags().Bool("open", false, "list only tasks that are not completed, skipped, deleted, cancelled or in an archived process, from every page")
 	cmd.Flags().Bool("all", false, "fetch every page (not just the first)")
 	cmd.Flags().Int("limit", 0, "maximum number of tasks to return (0 = no limit)")
 	return cmd
@@ -477,7 +477,9 @@ message says that.
 
 Designed for headless pipelines: it never prompts, writes progress to stderr,
 and writes the final task to stdout, also with exit code 10. --task matches an
-exact task ID or an exact task title (case-insensitive).`,
+exact task ID or an exact task title (case-insensitive). It passes over deleted
+tasks and the tasks of an archived process. When no other task matches, the
+progress says so, and the command exits 1 at the timeout.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)
@@ -539,6 +541,8 @@ exact task ID or an exact task title (case-insensitive).`,
 				status := "not found"
 				if found {
 					status = task.Status
+				} else if task.ArchivedAt != nil {
+					status = "deleted, or in an archived process"
 				}
 				remaining := time.Until(deadline)
 				if remaining <= 0 {
@@ -588,14 +592,19 @@ func taskItems(ts []tallyfy.Task) []any {
 }
 
 // findTask returns the first task whose ID equals sel or whose title matches
-// sel case-insensitively.
-func findTask(tasks []tallyfy.Task, sel string) (tallyfy.Task, bool) {
+// sel case-insensitively. It passes over the tasks with a time in ArchivedAt, see
+// taskIsOpen. When only those match, it returns one of them and false.
+func findTask(tasks []tallyfy.Task, sel string) (match tallyfy.Task, found bool) {
 	for _, t := range tasks {
-		if t.ID == sel || strings.EqualFold(t.Title, sel) {
+		if t.ID != sel && !strings.EqualFold(t.Title, sel) {
+			continue
+		}
+		if t.ArchivedAt == nil {
 			return t, true
 		}
+		match = t
 	}
-	return tallyfy.Task{}, false
+	return match, false
 }
 
 // taskIsComplete reports whether a task has reached a completed state.

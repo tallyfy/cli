@@ -85,6 +85,51 @@ func TestTaskWaitReadsTheApprovalAnswer(t *testing.T) {
 	}
 }
 
+// A process's task list holds its deleted tasks too, with the status they had. None
+// of them answers for the task that is there now.
+func TestTaskWaitPassesOverDeletedTasks(t *testing.T) {
+	task := func(id, title, fields string) string {
+		return fmt.Sprintf(`{"id":%q,"title":%q,"task_type":"approval",%s}`, id, title, fields)
+	}
+	const (
+		approved = `"status":"completed","is_approved":true,"completed_at":"2026-12-01T10:00:00Z"`
+		open     = `"status":"in-progress","is_approved":null,"completed_at":null`
+		deleted  = `,"archived_at":"2026-12-01T11:00:00Z"`
+	)
+	tasks := strings.Join([]string{
+		task("vp_old", "VP sign-off", approved+deleted),
+		task("vp_new", "VP sign-off", open),
+		task("cto_old", "CTO sign-off", open+deleted),
+		task("cto_new", "CTO sign-off", approved),
+		task("cfo_old", "CFO sign-off", approved+deleted),
+	}, ",")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if authorized(w, r) {
+			writeJSON(w, 200, `{"data":[`+tasks+`]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	const onlyDeleted = "(last status: deleted, or in an archived process)"
+	for _, tc := range []struct {
+		name, task string
+		wantCode   int
+		wantStderr string
+	}{
+		{"approved and deleted, the new one is open", "VP sign-off", 1, "(last status: in-progress)"},
+		{"open and deleted, the new one is approved", "CTO sign-off", 0, `task "CTO sign-off" is complete`},
+		{"only a deleted one", "CFO sign-off", 1, onlyDeleted},
+		{"a deleted one by its ID", "vp_old", 1, onlyDeleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, srv.URL, "", "task", "wait", "--process", "run_gate", "--task", tc.task, "--timeout", "0s")
+			if res.code != tc.wantCode || !strings.Contains(res.stderr, tc.wantStderr) {
+				t.Errorf("exit = %d, want %d and %q; stderr=%s", res.code, tc.wantCode, tc.wantStderr, res.stderr)
+			}
+		})
+	}
+}
+
 // A rejection still writes the task to stdout, so a script can read it.
 func TestTaskWaitPrintsTheRejectedTask(t *testing.T) {
 	srv := newGateAPI(t)

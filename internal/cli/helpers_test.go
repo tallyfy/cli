@@ -319,6 +319,8 @@ func TestFindTask(t *testing.T) {
 		{ID: "task-aaa", Title: "Approve deploy", Status: "active"},
 		{ID: "task-bbb", Title: "Sign contract", Status: "completed"},
 	}
+	deletedAt := "2026-12-01T11:00:00Z"
+	deleted := tallyfy.Task{ID: "task-old", Title: "Approve deploy", Status: "completed", ArchivedAt: &deletedAt}
 	tests := []struct {
 		name      string
 		tasks     []tallyfy.Task
@@ -330,6 +332,8 @@ func TestFindTask(t *testing.T) {
 		{name: "match by title case-insensitively", tasks: fixture, sel: "APPROVE DEPLOY", wantID: "task-aaa", wantFound: true},
 		{name: "ID match is case-sensitive", tasks: fixture, sel: "TASK-AAA", wantFound: false},
 		{name: "no match", tasks: fixture, sel: "does-not-exist", wantFound: false},
+		{name: "a deleted task with the same title", tasks: append([]tallyfy.Task{deleted}, fixture...), sel: "Approve deploy", wantID: "task-aaa", wantFound: true},
+		{name: "only a deleted task", tasks: []tallyfy.Task{deleted}, sel: "task-old", wantID: "task-old", wantFound: false},
 		{name: "empty task list", tasks: nil, sel: "task-aaa", wantFound: false},
 	}
 	for _, tc := range tests {
@@ -338,11 +342,8 @@ func TestFindTask(t *testing.T) {
 			if found != tc.wantFound {
 				t.Fatalf("found = %v, want %v", found, tc.wantFound)
 			}
-			if tc.wantFound && got.ID != tc.wantID {
+			if got.ID != tc.wantID {
 				t.Errorf("got task %q, want %q", got.ID, tc.wantID)
-			}
-			if !tc.wantFound && (got.ID != "" || got.Title != "") {
-				t.Errorf("no-match should return the zero task, got %+v", got)
 			}
 		})
 	}
