@@ -3,6 +3,7 @@ package cli
 import (
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -31,65 +32,72 @@ func TestOrgsInPath(t *testing.T) {
 		"watch/token_1":                        nil,
 		"org_a/organization-assets/groups/a_1": {"org_a"},
 		"organization-assets":                  nil,
+		"support/org_a/users":                  {"org_a"},
+		"support/org_a/Users?q=x":              {"org_a"},
+		"support/users/5":                      nil,
+		"support/org_a":                        nil,
 	} {
-		got, err := orgsInPath(path)
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("%s names %q (%v), want %q", path, got, err, want)
+		target, err := url.Parse("/" + strings.TrimLeft(path, "/"))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if _, err := orgsInPath("organizations/%zz"); err == nil {
-		t.Error("a path that cannot be read has no error")
+		if got := orgsInPath(target.Path); !slices.Equal(got, want) {
+			t.Errorf("%s names %q, want %q", path, got, want)
+		}
 	}
 }
 
-// A few fields of the query and of a JSON body name an org too.
-func TestOrgsInFields(t *testing.T) {
+// The fields of a request are those of the query and of every object in a JSON body,
+// by the names that the API reads.
+func TestSentFields(t *testing.T) {
 	for _, tc := range []struct {
-		path, query, body string
-		want              []string
+		inPath, query, body string
+		orgs                []string
+		deletes, unread     bool
 	}{
-		{"me", "", "", nil},
-		{"me", "tenant=org_a", "", []string{"org_a"}},
-		{"me?tenant=org_a", "tenant=org_b", "", []string{"org_a", "org_b"}},
-		{"me", "org=org_a&organization_id=org_b", "", []string{"org_a", "org_b"}},
-		{"me", "title=org_a&tenant=", "", nil},
-		{"me", "", `{"tenant":"org_a","title":"org_b"}`, []string{"org_a"}},
-		{"me", "", `{"tenant":"org_a","TENANT":"org_b"}`, []string{"org_a"}},
-		{"me", "", `{"organization_id":7,"org":null}`, []string{"7"}},
-		{"me", "", `["tenant"]`, nil},
-		{"me", "", `tenant=org_a`, nil},
+		{"", "", "", nil, false, false},
+		{"tenant=org_a", "tenant=org_b", "", []string{"org_a", "org_b"}, false, false},
+		{"", "org=org_a&organization_id=org_b", "", []string{"org_a", "org_b"}, false, false},
+		{"", "title=org_a&tenant=", " \n", nil, false, false},
+		// Names of the query.
+		{"Tenant=org_a", "", "", []string{"org_a"}, false, false},
+		{"+tenant=org_a", "%20tenant%20=org_b", "", []string{"org_a", "org_b"}, false, false},
+		{"organization.id=org_a", "organization%20id=org_b", "", []string{"org_a", "org_b"}, false, false},
+		{"tenant[]=org_a", "a[0][organization_id]=org_b", "", []string{"org_a", "org_b"}, false, false},
+		{"organization[id=org_a", "org%00x=org_b", "", []string{"org_a", "org_b"}, false, false},
+		{"_method=delete", "", "", nil, true, false},
+		{"", "_Method=DELETE", "", nil, true, false},
+		{"", ".method=DELETE", "", nil, true, false},
+		{"_method=PUT", "method=DELETE", "", nil, false, false},
+		{"title=a;tenant=org_a", "", "", nil, false, true},
+		{"tenant=%zz", "", "", nil, false, true},
+		// Objects of the body.
+		{"", "", `{"tenant":"org_a","title":"org_b"}`, []string{"org_a"}, false, false},
+		{"", "", `{"Tenant":"org_a"}`, []string{"org_a"}, false, false},
+		{"", "", `{"tenant":"org_a","TENANT":"org_b"}`, []string{"org_a", "org_b"}, false, true},
+		{"", "", `{"list":[{"organization_id":"org_a"},{"more":{"org":"org_b"}}]}`, []string{"org_a", "org_b"}, false, false},
+		{"", "", `{"organization_id":7,"org":null}`, []string{"7"}, false, false},
+		{"", "", `{"_method":"DELETE"}`, nil, true, false},
+		{"", "", `{"_METHOD":"Delete"}`, nil, true, false},
+		{"", "", `{"title":"DELETE"}`, nil, false, false},
+		{"", "", `["tenant"]`, nil, false, false},
+		{"", "", `tenant=org_a`, nil, false, true},
+		{"", "", `{"tenant":"org_a"`, nil, false, true},
 	} {
 		query, err := url.ParseQuery(tc.query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := orgsInFields(sentQuery(tc.path, query), []byte(tc.body)); !slices.Equal(got, tc.want) {
-			t.Errorf("%+v: names %q, want %q", tc, got, tc.want)
+		fields, unread := sentFields(tc.inPath, query, []byte(tc.body))
+		orgs := orgsInFields(fields)
+		slices.Sort(orgs)
+		if !slices.Equal(orgs, tc.orgs) || deletes("POST", fields) != tc.deletes || (unread != nil) != tc.unread {
+			t.Errorf("%+v: orgs = %q, deletes = %t, error = %v", tc, orgs, deletes("POST", fields), unread)
 		}
 	}
-}
-
-// The API takes a POST as a delete when it has _method=DELETE.
-func TestDeletes(t *testing.T) {
-	for _, tc := range []struct {
-		method, path, query, body string
-		want                      bool
-	}{
-		{"DELETE", "organizations/o/tags/t", "", "", true},
-		{"POST", "organizations/o/tags/t", "_method=delete", "", true},
-		{"POST", "organizations/o/tags/t?_method=DELETE", "", "", true},
-		{"POST", "organizations/o/tags/t", "", `{"_method":"DELETE"}`, true},
-		{"POST", "organizations/o/tags", "", `{"title":"DELETE"}`, false},
-		{"POST", "organizations/o/tags", "", "not JSON", false},
-		{"PUT", "organizations/o/tags/t", "", "", false},
-		{"GET", "organizations/o/tags", "", "", false},
-	} {
-		query, err := url.ParseQuery(tc.query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := deletes(tc.method, sentQuery(tc.path, query), []byte(tc.body)); got != tc.want {
-			t.Errorf("%+v: deletes = %t, want %t", tc, got, tc.want)
-		}
+	// Only a POST can be a delete by a field, and a DELETE needs none.
+	fields := url.Values{"_method": {"DELETE"}}
+	if !deletes("DELETE", nil) || deletes("GET", fields) || deletes("PUT", fields) {
+		t.Error("the method of a request is read in another way")
 	}
 }
