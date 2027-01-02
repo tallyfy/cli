@@ -27,7 +27,7 @@ nothing.
 
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
-directed to ` + "`brew upgrade`" + ` instead, also with --dry-run.
+directed to ` + "`brew upgrade`" + ` instead, also with --check and --dry-run.
 
 Your organization's managed settings can limit the versions you may run. This
 command starts outside those limits too. It looks at the newest release, or at
@@ -78,7 +78,7 @@ set update.channel, --channel cannot name another one.`,
 					return report()
 				}
 				if checkOnly {
-					ctx.Infof("update available: %s -> %s (run `tallyfy update`)\n", res.Current, res.Latest)
+					ctx.Infof("update available: %s -> %s (run `%s`)\n", res.Current, res.Latest, update.Command())
 					return report()
 				}
 				if ctx.DryRun {

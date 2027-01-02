@@ -76,6 +76,19 @@ func TestMaybeNoticeOnceADay(t *testing.T) {
 	}
 }
 
+// Homebrew updates its own install, where `tallyfy update` refuses.
+func TestMaybeNoticeUnderHomebrew(t *testing.T) {
+	noticeSetup(t, State{})
+	fakeExecutable(t, "/opt/homebrew/Cellar/tallyfy/0.1.0/bin/tallyfy")
+	githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
+	var buf bytes.Buffer
+	MaybeNotice(noticeCfg(), &buf, "table", false)
+	want := "A new version of tallyfy is available: v0.1.0 -> v0.2.0 (run: brew upgrade tallyfy/tap/tallyfy)\n"
+	if buf.String() != want {
+		t.Errorf("got %q, want %q", buf.String(), want)
+	}
+}
+
 func TestMaybeNoticeEnvZeroStillPrints(t *testing.T) {
 	noticeSetup(t, State{})
 	githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)

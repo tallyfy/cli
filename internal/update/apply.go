@@ -21,6 +21,9 @@ import (
 	"github.com/minio/selfupdate"
 )
 
+// brewCommand updates a binary that Homebrew manages.
+const brewCommand = "brew upgrade tallyfy/tap/tallyfy"
+
 // BrewInstallError signals that the running binary is Homebrew-managed and
 // must be updated through brew instead of self-update.
 type BrewInstallError struct {
@@ -28,7 +31,7 @@ type BrewInstallError struct {
 }
 
 func (e *BrewInstallError) Error() string {
-	return fmt.Sprintf("this tallyfy binary is managed by Homebrew (%s); update it with: brew upgrade tallyfy/tap/tallyfy", e.Path)
+	return fmt.Sprintf("this tallyfy binary is managed by Homebrew (%s); update it with: %s", e.Path, brewCommand)
 }
 
 // executablePath resolves the real (symlink-free) path of the running
@@ -64,6 +67,15 @@ func Target() (string, error) {
 		return "", &BrewInstallError{Path: target}
 	}
 	return target, nil
+}
+
+// Command returns the command that updates the running binary.
+func Command() string {
+	var brew *BrewInstallError
+	if _, err := Target(); errors.As(err, &brew) {
+		return brewCommand
+	}
+	return "tallyfy update"
 }
 
 // Apply downloads the release asset from res, verifies its sha256 against

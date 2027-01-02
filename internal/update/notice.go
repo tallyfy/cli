@@ -85,6 +85,6 @@ func MaybeNotice(cfg *config.Resolved, w io.Writer, outputMode string, quiet boo
 	current, latest := normalizeV(version.Version), normalizeV(st.LatestSeen)
 	newer := semver.IsValid(latest) && semver.IsValid(current) && semver.Compare(latest, current) > 0
 	if newer && config.VersionGate(cfg, latest) == nil {
-		_, _ = fmt.Fprintf(w, "A new version of tallyfy is available: %s -> %s (run: tallyfy update)\n", current, latest)
+		_, _ = fmt.Fprintf(w, "A new version of tallyfy is available: %s -> %s (run: %s)\n", current, latest, Command())
 	}
 }
