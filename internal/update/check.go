@@ -44,17 +44,14 @@ type release struct {
 // prereleases); ChannelLatest scans the newest 20 releases and picks the
 // highest semver tag including prereleases, skipping drafts. When current is
 // "dev" (source build) or not valid semver, UpdateAvailable is always false
-// but Latest is still filled. Homebrew gets no prerelease, so ChannelLatest is
-// ChannelStable for a binary that it manages. The requests carry GITHUB_TOKEN when it is set.
+// but Latest is still filled. The requests carry GITHUB_TOKEN when it is set.
 func Check(ctx context.Context, current string, ch Channel) (*CheckResult, error) {
 	return check(ctx, current, ch, os.Getenv("GITHUB_TOKEN"))
 }
 
 // check is Check with a token for GitHub, "" for none.
 func check(ctx context.Context, current string, ch Channel, token string) (*CheckResult, error) {
-	if ch == "" || ch == ChannelLatest && underHomebrew() {
-		ch = ChannelStable
-	}
+	ch = channelHere(ch)
 	var rel *release
 	var err error
 	switch ch {
@@ -95,6 +92,15 @@ func check(ctx context.Context, current string, ch Channel, token string) (*Chec
 		return nil, fmt.Errorf("release %s has no checksums.txt asset", rel.TagName)
 	}
 	return res, nil
+}
+
+// channelHere returns the channel that a check on ch uses for this install. Homebrew
+// gets no prerelease, so a binary that it manages is always on ChannelStable.
+func channelHere(ch Channel) Channel {
+	if ch == "" || ch == ChannelLatest && underHomebrew() {
+		return ChannelStable
+	}
+	return ch
 }
 
 func fetchStable(ctx context.Context, token string) (*release, error) {

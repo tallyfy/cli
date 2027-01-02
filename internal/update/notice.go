@@ -84,8 +84,8 @@ func MaybeNotice(cfg *config.Resolved, w io.Writer, outputMode string, quiet boo
 
 	current, latest := normalizeV(version.Version), normalizeV(st.LatestSeen)
 	newer := semver.IsValid(latest) && semver.IsValid(current) && semver.Compare(latest, current) > 0
-	// Homebrew has no prerelease. An earlier check, before that install, can have found one.
-	offered := !underHomebrew() || semver.Prerelease(latest) == ""
+	// The version can come from an earlier check, on another channel or before this install.
+	offered := semver.Prerelease(latest) == "" || channelHere(Channel(cfg.UpdateChannel)) == ChannelLatest
 	if newer && offered && config.VersionGate(cfg, latest) == nil {
 		_, _ = fmt.Fprintf(w, "A new version of tallyfy is available: %s -> %s (run: %s)\n", current, latest, Command())
 	}

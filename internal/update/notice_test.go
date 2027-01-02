@@ -162,22 +162,36 @@ func TestMaybeNoticeWhenTheCheckFails(t *testing.T) {
 	}
 }
 
-// The version that an earlier check found can be a prerelease, from before the install
-// was Homebrew's. Homebrew does not have it.
-func TestMaybeNoticeUnderHomebrewWhenTheCheckFails(t *testing.T) {
+// The version that an earlier check found is named only when it is on the channel of this
+// install. Before, the channel can have been another one, or the install not Homebrew's.
+func TestMaybeNoticeWithAnEarlierVersion(t *testing.T) {
 	old := APIBaseURL
 	APIBaseURL = "http://127.0.0.1:1"
 	t.Cleanup(func() { APIBaseURL = old })
-	fakeExecutable(t, "/opt/homebrew/Cellar/tallyfy/0.1.0/bin/tallyfy")
-	for seen, want := range map[string]string{
-		"v0.3.0-rc.1": "",
-		"v0.2.0":      "A new version of tallyfy is available: v0.1.0 -> v0.2.0 (run: brew upgrade tallyfy/tap/tallyfy)\n",
+	const (
+		direct = "/usr/local/bin/tallyfy"
+		brew   = "/opt/homebrew/Cellar/tallyfy/0.1.0/bin/tallyfy"
+	)
+	for _, tc := range []struct{ path, channel, seen, command string }{
+		{direct, "stable", "v0.3.0-rc.1", ""},
+		{direct, "latest", "v0.3.0-rc.1", "tallyfy update"},
+		{direct, "latest", "v0.2.0", "tallyfy update"},
+		{brew, "stable", "v0.3.0-rc.1", ""},
+		{brew, "latest", "v0.3.0-rc.1", ""},
+		{brew, "latest", "v0.2.0", "brew upgrade tallyfy/tap/tallyfy"},
 	} {
-		noticeSetup(t, State{LatestSeen: seen})
+		noticeSetup(t, State{LatestSeen: tc.seen})
+		fakeExecutable(t, tc.path)
+		cfg := noticeCfg()
+		cfg.UpdateChannel = tc.channel
+		want := ""
+		if tc.command != "" {
+			want = "A new version of tallyfy is available: v0.1.0 -> " + tc.seen + " (run: " + tc.command + ")\n"
+		}
 		var buf bytes.Buffer
-		MaybeNotice(noticeCfg(), &buf, "table", false)
+		MaybeNotice(cfg, &buf, "table", false)
 		if buf.String() != want {
-			t.Errorf("%s seen earlier: got %q, want %q", seen, buf.String(), want)
+			t.Errorf("%s on %s, %s seen earlier: got %q, want %q", tc.path, tc.channel, tc.seen, buf.String(), want)
 		}
 	}
 }
