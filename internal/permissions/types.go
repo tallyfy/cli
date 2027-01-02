@@ -13,9 +13,10 @@
 //  1. any MANAGED deny matches                 -> Deny (non-overridable)
 //  2. allowManagedRulesOnly && no managed allow -> Deny
 //  3. any deny matches                          -> Deny
-//  4. any allow matches                         -> Allow
-//  5. any ask matches                           -> Ask
-//  6. otherwise                                 -> defaultMode
+//  4. a MANAGED ask matches, no managed allow   -> Ask
+//  5. any allow matches                         -> Allow
+//  6. any ask matches                           -> Ask
+//  7. otherwise                                 -> defaultMode
 //
 // In non-interactive contexts the CLI resolves Ask to Deny unless --yes.
 //

@@ -25,7 +25,8 @@ func init() {
 ` + "`tallyfy auth login`" + ` and ` + "`tallyfy auth logout`" + `.
 
 Credentials resolve in this order: --api-key flag, TALLYFY_API_TOKEN, the
-auth.apiKeyHelper script, then the token saved by ` + "`tallyfy login`" + `.`,
+auth.apiKeyHelper script, then the token saved by ` + "`tallyfy login`" + `. When your
+organization's managed settings name an auth.apiKeyHelper, its key is always used.`,
 		}
 		cmd.AddCommand(authLoginCmd(), authLogoutCmd(), authStatusCmd())
 		root.AddCommand(cmd)

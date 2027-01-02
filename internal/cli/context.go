@@ -112,7 +112,7 @@ func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 		return nil, err
 	}
 	if warn {
-		for _, w := range slices.Concat(cfg.Warnings, ignoredRules(cfg.Deny, cfg.Ask)) {
+		for _, w := range slices.Concat(cfg.Warnings, ruleWarnings(cfg.Deny, cfg.Ask)) {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", output.Printable(w))
 		}
 	}
@@ -208,6 +208,9 @@ func (c *Context) Guard(resource, verb string, hookEvent string, payload hooks.P
 // place of Guard when a command has to read from the API before its hook runs.
 func (c *Context) CheckPermission(resource, verb string) error {
 	tok := permissions.Token{Resource: resource, Verb: verb}
+	if reason := unreadableManagedRule(c.Cfg); reason != "" {
+		return &PermissionDeniedError{Token: tok, Result: permissions.Result{Decision: permissions.Deny, Reason: reason}}
+	}
 	res := permissions.Evaluate(permissions.Input{
 		Token:                 tok,
 		Org:                   c.Org,
@@ -299,13 +302,33 @@ func (c *Context) ConfirmDestructive(what string) error {
 	return &UsageError{Msg: fmt.Sprintf("refusing to %s without confirmation (pass --yes in non-interactive runs)", what)}
 }
 
-// ignoredRules returns a warning for each rule that does not parse. Such a rule
-// has no effect.
-func ignoredRules(sets ...[]config.Rule) []string {
+// unreadableManagedRule names the first deny or ask rule of the managed settings
+// that does not parse, and its file. Nobody knows what such a rule was meant to stop,
+// so it stops every command that rules cover. It is "" when each rule parses.
+func unreadableManagedRule(cfg *config.Resolved) string {
+	for _, s := range cfg.Sources {
+		if s.Scope != config.ScopeManaged || s.Key != "permissions.deny" && s.Key != "permissions.ask" {
+			continue
+		}
+		if _, err := permissions.Parse(s.Value); err != nil {
+			return output.Printable(fmt.Sprintf("%v in %s. Your administrator has to correct that rule first", err, s.File))
+		}
+	}
+	return ""
+}
+
+// ruleWarnings returns a warning for each rule that does not parse. Such a rule has
+// no effect, unless it is a deny or ask rule of the managed settings, see
+// unreadableManagedRule.
+func ruleWarnings(sets ...[]config.Rule) []string {
 	var out []string
 	for _, r := range slices.Concat(sets...) {
 		if _, err := permissions.Parse(r.Raw); err != nil {
-			out = append(out, fmt.Sprintf("ignored a rule of the %s settings: %v", r.Scope, err))
+			what := "ignored"
+			if r.Scope == config.ScopeManaged {
+				what = "cannot read"
+			}
+			out = append(out, fmt.Sprintf("%s a rule of the %s settings: %v", what, r.Scope, err))
 		}
 	}
 	return out
@@ -316,7 +339,7 @@ func toRules(in []config.Rule) []permissions.Rule {
 	for _, r := range in {
 		p, err := permissions.Parse(r.Raw)
 		if err != nil {
-			continue // ignoredRules names it
+			continue // ruleWarnings names it
 		}
 		p.Scope = r.Scope
 		out = append(out, p)

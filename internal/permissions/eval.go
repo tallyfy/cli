@@ -31,7 +31,12 @@ func Evaluate(in Input) Result {
 			Reason:      fmt.Sprintf("denied by rule %q (%s scope)", r.Raw, r.Scope),
 		}
 	}
-	// 4. Any allow. When allowManagedRulesOnly is set, non-managed allow
+	// 4. A managed ask rule, unless a managed allow rule answers it. An allow rule
+	// of any other scope does not.
+	if r := firstMatch(in.AskRules, in.Token, in.Org, true, covers); r != nil && firstMatch(in.Allow, in.Token, in.Org, true, matches) == nil {
+		return askResult(r)
+	}
+	// 5. Any allow. When allowManagedRulesOnly is set, non-managed allow
 	// rules are ignored (types.go contract).
 	if r := firstMatch(in.Allow, in.Token, in.Org, in.AllowManagedRulesOnly, matches); r != nil {
 		return Result{
@@ -40,15 +45,11 @@ func Evaluate(in Input) Result {
 			Reason:      fmt.Sprintf("allowed by rule %q (%s scope)", r.Raw, r.Scope),
 		}
 	}
-	// 5. Any ask.
+	// 6. Any ask.
 	if r := firstMatch(in.AskRules, in.Token, in.Org, false, covers); r != nil {
-		return Result{
-			Decision:    Ask,
-			MatchedRule: r,
-			Reason:      fmt.Sprintf("confirmation required by rule %q (%s scope)", r.Raw, r.Scope),
-		}
+		return askResult(r)
 	}
-	// 6. No rule matched: defaultMode decides ("allow"/"deny"; anything
+	// 7. No rule matched: defaultMode decides ("allow"/"deny"; anything
 	// else, including "ask" and "", resolves to Ask).
 	d := Ask
 	switch in.DefaultMode {
@@ -73,6 +74,14 @@ func Evaluate(in Input) Result {
 		Decision:    d,
 		FromDefault: true,
 		Reason:      fmt.Sprintf("no matching rule; defaultMode=%s", d),
+	}
+}
+
+func askResult(r *Rule) Result {
+	return Result{
+		Decision:    Ask,
+		MatchedRule: r,
+		Reason:      fmt.Sprintf("confirmation required by rule %q (%s scope)", r.Raw, r.Scope),
 	}
 }
 

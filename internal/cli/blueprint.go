@@ -598,14 +598,20 @@ func blueprintAutomationDeleteCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <blueprint-id> <automation-id>",
 		Short: "Delete an automated action",
-		Args:  cobra.ExactArgs(2),
+		Long: `Delete an automated action of a blueprint.
+
+This command runs the PreDelete and PostDelete hooks. Their event has the resource
+"automation", the automation's ID, and the blueprint's ID as args.blueprint_id. A
+permission rule or a hook matcher for it is Blueprint(automation).`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, org, err := blueprintContext(cmd)
 			if err != nil {
 				return err
 			}
 			bpID, autoID := args[0], args[1]
-			if err := ctx.Guard("Blueprint", "automation", "", hooks.Payload{Resource: "blueprint", ID: bpID}); err != nil {
+			payload := hooks.Payload{Resource: "automation", ID: autoID, Args: map[string]any{"blueprint_id": bpID}}
+			if err := ctx.Guard("Blueprint", "automation", hooks.PreDelete, payload); err != nil {
 				return err
 			}
 			if ctx.DryRun {
@@ -615,6 +621,7 @@ func blueprintAutomationDeleteCmd() *cobra.Command {
 			if err := ctx.API.DeleteAutomation(cmd.Context(), org, bpID, autoID); err != nil {
 				return err
 			}
+			ctx.FirePost(hooks.PostDelete, payload, "Blueprint", "automation")
 			ctx.Infof("deleted automated action %s\n", autoID)
 			return nil
 		},

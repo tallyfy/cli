@@ -336,6 +336,31 @@ func TestEvaluateMatrix(t *testing.T) {
 
 // Answering an approval task completes it. So deny and ask rules for
 // Task(complete) apply to an answer, and an allow rule does not.
+// An ask rule of the managed settings asks, whatever the other settings allow. A
+// managed allow rule still answers it, and so does a managed deny rule.
+func TestEvaluateManagedAskRule(t *testing.T) {
+	tok := Token{Resource: "Blueprint", Verb: "delete"}
+	rule := func(scope config.Scope) []Rule { return []Rule{mustRule(t, "Blueprint(delete)", scope)} }
+	managed := rule(config.ScopeManaged)
+	for _, scope := range []config.Scope{config.ScopeUser, config.ScopeProject, config.ScopeLocal, config.ScopeFlags} {
+		if got := Evaluate(Input{Token: tok, Allow: rule(scope), AskRules: managed}); got.Decision != Ask || got.MatchedRule == nil {
+			t.Errorf("managed ask with an allow rule of the %s settings: %+v, want ask", scope, got)
+		}
+		if got := Evaluate(Input{Token: tok, Allow: rule(scope)}); got.Decision != Allow {
+			t.Errorf("an allow rule of the %s settings alone: %+v, want allow", scope, got)
+		}
+		if got := Evaluate(Input{Token: tok, Allow: rule(scope), AskRules: rule(scope)}); got.Decision != Allow {
+			t.Errorf("an allow and an ask rule of the %s settings: %+v, want allow", scope, got)
+		}
+	}
+	if got := Evaluate(Input{Token: tok, Allow: managed, AskRules: managed}); got.Decision != Allow {
+		t.Errorf("managed ask with a managed allow: %+v, want allow", got)
+	}
+	if got := Evaluate(Input{Token: tok, Allow: rule(config.ScopeUser), AskRules: managed, Deny: rule(config.ScopeUser)}); got.Decision != Deny {
+		t.Errorf("managed ask with a deny rule: %+v, want deny", got)
+	}
+}
+
 func TestEvaluateAnswerCompletesTheTask(t *testing.T) {
 	complete := func(scope config.Scope) []Rule { return []Rule{mustRule(t, "task(Complete)@org_a", scope)} }
 	for _, tc := range []struct {

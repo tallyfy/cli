@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -149,18 +150,123 @@ func TestManagedSettings(t *testing.T) {
 		}
 	})
 
+	// A deny or ask rule that cannot be read stops what rules cover, because nobody
+	// knows what it was meant to stop. The commands that help you find it still run.
 	t.Run("a rule that does not parse", func(t *testing.T) {
-		const typo, warning = `["Blueprint(delete)@org.prod"]`, "warning: ignored a rule of the managed settings: invalid permission rule \"Blueprint(delete)@org.prod\""
-		for settings, want := range map[string]int{
-			`{"permissions":{"deny":` + typo + `}}`:                   1,
-			`{"permissions":{"ask":` + typo + `}}`:                    1,
-			`{"permissions":{"allow":` + typo + `}}`:                  0, // it lets less through
-			`{"permissions":{"deny":["Blueprint(delete)@org_prod"]}}`: 0,
+		const typo, rule = `["Blueprint(delete)@org.prod"]`, "invalid permission rule \"Blueprint(delete)@org.prod\""
+		file := filepath.Join(managed, "managed-settings.json")
+		api := newRequests(t)
+		for settings, stops := range map[string]bool{
+			`{"permissions":{"deny":` + typo + `}}`:                   true,
+			`{"permissions":{"ask":` + typo + `}}`:                    true,
+			`{"permissions":{"allow":` + typo + `}}`:                  false, // it lets less through
+			`{"permissions":{"deny":["Blueprint(delete)@org_prod"]}}`: false,
 		} {
-			res := run(t, settings, "config", "get", "output")
-			if got := strings.Count(res.stderr, warning); res.code != 0 || got != want || want == 0 && res.stderr != "" {
-				t.Errorf("%s: exit = %d with %d warnings, want 0 with %d; stderr=%s", settings, res.code, got, want, res.stderr)
+			for _, args := range [][]string{{"tag", "list"}, {"--yes", "tag", "create", "--title", "x"}, {"--dry-run", "tag", "create", "--title", "x"}, {"--yes", "api", "GET", "me"}} {
+				res := run(t, settings, append([]string{"--api-key", e2eToken, "--org", "org_test", "--base-url", api.url}, args...)...)
+				reached := len(api.take()) > 0
+				if stops && (res.code != 4 || reached || !strings.Contains(res.stderr, rule) || !strings.Contains(res.stderr, file)) {
+					t.Errorf("%s: %q: exit = %d, sent = %t, want 4, no request, the rule and %s; stderr=%s", settings, args, res.code, reached, file, res.stderr)
+				}
+				if !stops && res.code != 0 {
+					t.Errorf("%s: %q: exit = %d, want 0; stderr=%s", settings, args, res.code, res.stderr)
+				}
 			}
+			for _, args := range [][]string{{"config", "get", "output"}, {"config", "list", "--show-sources"}, {"doctor"}, {"update", "--check"}} {
+				res := run(t, settings, args...)
+				if warned := strings.Contains(res.stderr, "warning: cannot read a rule of the managed settings: "+rule); res.code != 0 || warned != stops {
+					t.Errorf("%s: %q: exit = %d, warned = %t, want 0 and %t; stderr=%s", settings, args, res.code, warned, stops, res.stderr)
+				}
+			}
+		}
+	})
+
+	t.Run("an ask rule asks whatever you allow", func(t *testing.T) {
+		const allow, ask = `{"permissions":{"allow":["Tag(create)"]}}`, `{"permissions":{"ask":["Tag(create)"]}}`
+		api := newRequests(t)
+		create := func(settings string, args ...string) (result, int) {
+			t.Helper()
+			res := run(t, settings, append([]string{"--api-key", e2eToken, "--org", "org_test", "--base-url", api.url, "tag", "create", "--title", "x"}, args...)...)
+			return res, len(api.take())
+		}
+		for name, set := range map[string]struct {
+			base, file string
+			args       []string
+		}{
+			"user":     {ws.home, "settings.json", nil},
+			"project":  {ws.dir, "settings.json", nil},
+			"local":    {ws.dir, "settings.local.json", nil},
+			"settings": {args: []string{"--settings", allow}},
+		} {
+			if set.file != "" {
+				writeFile(t, set.base, set.file, allow)
+			}
+			if res, sent := create(ask, set.args...); res.code != 4 || sent != 0 || !strings.Contains(res.stderr, "--yes") {
+				t.Errorf("%s allow rule: exit = %d, requests = %d, want 4 and none; stderr=%s", name, res.code, sent, res.stderr)
+			}
+			if res, sent := create(ask, append(set.args, "--yes")...); res.code != 0 || sent != 1 {
+				t.Errorf("%s allow rule with --yes: exit = %d, requests = %d, want 0 and 1; stderr=%s", name, res.code, sent, res.stderr)
+			}
+			if res, sent := create(`{}`, set.args...); res.code != 0 || sent != 1 {
+				t.Errorf("%s allow rule alone: exit = %d, requests = %d, want 0 and 1; stderr=%s", name, res.code, sent, res.stderr)
+			}
+			if set.file != "" {
+				if err := os.Remove(filepath.Join(set.base, ".tallyfy", set.file)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	})
+
+	t.Run("forceOrg holds for a raw request", func(t *testing.T) {
+		const force = `{"auth":{"forceOrg":"org_test"}}`
+		api := newRequests(t)
+		for path, want := range map[string]int{
+			"organizations/org_test/checklists":  0,
+			"me":                                 0,
+			"organizations/org_other/checklists": 4,
+			"organizations/org_test/../org_other/checklists":  4,
+			"organizations/org_test/%2E%2e/org_other/folders": 4,
+			"me/invitations/org_other/accept":                 4,
+		} {
+			for _, more := range [][]string{nil, {"--org", "org_other"}, {"--dry-run"}} {
+				res := run(t, force, append([]string{"--yes", "--api-key", e2eToken, "--base-url", api.url, "api", "GET", path}, more...)...)
+				sent := len(api.take())
+				if res.code != want || want != 0 && (sent != 0 || !strings.Contains(res.stderr, "org_test")) {
+					t.Errorf("%s %q: exit = %d, requests = %d, want %d; stderr=%s", path, more, res.code, sent, want, res.stderr)
+				}
+			}
+		}
+		if res := run(t, `{}`, "--yes", "--api-key", e2eToken, "--base-url", api.url, "api", "GET", "organizations/org_other/checklists"); res.code != 0 {
+			t.Errorf("without forceOrg: exit = %d, want 0; stderr=%s", res.code, res.stderr)
+		}
+	})
+
+	t.Run("apiKeyHelper comes before a key of your own", func(t *testing.T) {
+		const helper = `{"auth":{"apiKeyHelper":"echo from-the-helper"}}`
+		api := newRequests(t)
+		for settings, want := range map[string]string{helper: "from-the-helper", `{}`: e2eToken} {
+			res := run(t, settings, "--yes", "--api-key", e2eToken, "--base-url", api.url, "api", "GET", "me")
+			if _, keys := api.takeKeys(); res.code != 0 || !slices.Equal(keys, []string{want}) {
+				t.Errorf("%s: exit = %d, sent the keys %q, want 0 and %s; stderr=%s", settings, res.code, keys, want, res.stderr)
+			}
+		}
+	})
+
+	t.Run("update.channel holds for --channel", func(t *testing.T) {
+		const stable = `{"update":{"channel":"stable"}}`
+		for _, args := range [][]string{{"update", "--channel", "latest"}, {"update", "--check", "--channel", "latest"}} {
+			before := downloads.Load()
+			res := run(t, stable, args...)
+			if res.code != 2 || downloads.Load() != before || !strings.Contains(res.stderr, "update.channel") || !strings.Contains(res.stderr, "managed-settings.json") {
+				t.Errorf("%q: exit = %d, want 2, no download, the setting and its file; stderr=%s", args, res.code, res.stderr)
+			}
+		}
+		if res := run(t, stable, "update", "--check", "--channel", "stable"); res.code != 0 {
+			t.Errorf("the same channel: exit = %d, want 0; stderr=%s", res.code, res.stderr)
+		}
+		if res := run(t, `{}`, "update", "--check", "--channel", "latest"); strings.Contains(res.stderr, "update.channel") {
+			t.Errorf("no managed channel: stderr=%s", res.stderr)
 		}
 	})
 
@@ -169,7 +275,8 @@ func TestManagedSettings(t *testing.T) {
 			`{"requiredMinimumVersion":"1.0.0"}`: "managed policy,ok,active (managed settings present)\n",
 			`{"deniedMcpServers":["a"]}`:         "managed policy,ok,active (managed settings present)\n",
 			`{}`:                                 "managed policy,ok,none\n",
-			`{"permissions":{"allow":["a"],"ask":["b"],"deny":["c"]}}`: "permission rules,warn,3 rule(s) failed to parse and are ignored\n",
+			`{"permissions":{"allow":["a"],"ask":["b"],"deny":["c"]}}`: "permission rules,fail,",
+			`{"permissions":{"allow":["a"]}}`:                          "permission rules,warn,1 rule(s) cannot be read and are ignored\n",
 		} {
 			if res := run(t, settings, "doctor", "-o", "csv", "--api-key", e2eToken, "--base-url", releases.URL); !strings.Contains(res.stdout, want) {
 				t.Errorf("%s: exit = %d, want %s in\n%s%s", settings, res.code, want, res.stdout, res.stderr)

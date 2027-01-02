@@ -98,8 +98,11 @@ func runDoctorChecks(ctx *Context, apiKey string) []doctorCheck {
 	}
 
 	// 6. Permission rules parse.
-	if invalid := len(ignoredRules(ctx.Cfg.Allow, ctx.Cfg.Ask, ctx.Cfg.Deny)); invalid > 0 {
-		checks = append(checks, doctorCheck{"permission rules", "warn", fmt.Sprintf("%d rule(s) failed to parse and are ignored", invalid)})
+	invalid := len(ruleWarnings(ctx.Cfg.Allow, ctx.Cfg.Ask, ctx.Cfg.Deny))
+	if reason := unreadableManagedRule(ctx.Cfg); reason != "" {
+		checks = append(checks, doctorCheck{"permission rules", "fail", "the commands that rules cover stop: " + reason})
+	} else if invalid > 0 {
+		checks = append(checks, doctorCheck{"permission rules", "warn", fmt.Sprintf("%d rule(s) cannot be read and are ignored", invalid)})
 	} else {
 		checks = append(checks, doctorCheck{"permission rules", "ok", fmt.Sprintf("default mode %q, all rules valid", ctx.Cfg.PermissionDefaultMode)})
 	}
