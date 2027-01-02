@@ -109,6 +109,20 @@ func TestManagedSettings(t *testing.T) {
 		if res := run(t, `{}`, "update", "--dry-run"); !strings.Contains(res.stdout, "[dry-run] install tallyfy v1.3.0 in place of 1.2.0") {
 			t.Errorf("update --dry-run says %q", res.stdout)
 		}
+		// Homebrew updates its own install, so the command and its dry run say that.
+		brew := filepath.Join(root, "Cellar", "tallyfy")
+		if err := os.Mkdir(filepath.Dir(brew), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(bin, brew); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"update"}, {"update", "--dry-run"}, {"update", "--dry-run", "-o", "json"}} {
+			res := runProgram(t, brew, ws.dir, ws.env(), args...)
+			if res.code != 1 || res.stdout != "" || !strings.Contains(res.stderr, "update it with: brew upgrade tallyfy/tap/tallyfy") || downloads.Load() != 0 {
+				t.Errorf("%q under Homebrew: exit = %d, downloads = %d, want 1, none and the brew command; got %s%s", args, res.code, downloads.Load(), res.stdout, res.stderr)
+			}
+		}
 		run(t, `{"requiredMaximumVersion":"1.3.0"}`, "update")
 		if downloads.Load() == 0 {
 			t.Error("a release inside the limits was not downloaded")

@@ -27,7 +27,7 @@ nothing.
 
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
-directed to ` + "`brew upgrade`" + ` instead.
+directed to ` + "`brew upgrade`" + ` instead, also with --dry-run.
 
 Your organization's managed settings can limit the versions you may run. This
 command starts outside those limits too. It looks at the newest release, or at
@@ -81,12 +81,16 @@ set update.channel, --channel cannot name another one.`,
 					ctx.Infof("update available: %s -> %s (run `tallyfy update`)\n", res.Current, res.Latest)
 					return report()
 				}
-				if ctx.DryRun && ctx.OutputMode == output.ModeTable {
+				if ctx.DryRun {
+					// The same refusal as without --dry-run.
+					if _, err := update.Target(); err != nil {
+						return err
+					}
+					if ctx.OutputMode != output.ModeTable {
+						return report()
+					}
 					ctx.DryRunf("install tallyfy %s in place of %s, from the %s channel", res.Latest, res.Current, res.Channel)
 					return nil
-				}
-				if ctx.DryRun {
-					return report()
 				}
 				ctx.Infof("updating tallyfy %s -> %s...\n", res.Current, res.Latest)
 				if err := update.Apply(cmd.Context(), res, Stderr); err != nil {

@@ -53,6 +53,19 @@ func isBrewPath(path string) bool {
 	return false
 }
 
+// Target returns the path of the running binary, which Apply replaces. For a binary
+// that Homebrew manages it returns a BrewInstallError.
+func Target() (string, error) {
+	target, err := executablePath()
+	if err != nil {
+		return "", fmt.Errorf("cannot locate running binary: %w", err)
+	}
+	if isBrewPath(target) {
+		return "", &BrewInstallError{Path: target}
+	}
+	return target, nil
+}
+
 // Apply downloads the release asset from res, verifies its sha256 against
 // checksums.txt, extracts the tallyfy binary, and atomically replaces the
 // running executable (keeping <target>.old for rollback until cleanup).
@@ -61,12 +74,9 @@ func Apply(ctx context.Context, res *CheckResult, w io.Writer) error {
 	if res == nil {
 		return errors.New("update: nil check result")
 	}
-	target, err := executablePath()
+	target, err := Target()
 	if err != nil {
-		return fmt.Errorf("cannot locate running binary: %w", err)
-	}
-	if isBrewPath(target) {
-		return &BrewInstallError{Path: target}
+		return err
 	}
 
 	tmpDir, err := os.MkdirTemp("", "tallyfy-update-")
