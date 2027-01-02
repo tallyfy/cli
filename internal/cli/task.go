@@ -477,9 +477,8 @@ message says that.
 
 Designed for headless pipelines: it never prompts, writes progress to stderr,
 and writes the final task to stdout, also with exit code 10. --task matches an
-exact task ID or an exact task title (case-insensitive). It passes over deleted
-tasks and the tasks of an archived process. When no other task matches, the
-progress says so, and the command exits 1 at the timeout.`,
+exact task ID or an exact task title (case-insensitive). A deleted task counts
+only when no other task matches. The tasks of an archived process still count.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)
@@ -541,7 +540,8 @@ progress says so, and the command exits 1 at the timeout.`,
 				status := "not found"
 				if found {
 					status = task.Status
-				} else if task.ArchivedAt != nil {
+				}
+				if task.ArchivedAt != nil {
 					status = "deleted, or in an archived process"
 				}
 				remaining := time.Until(deadline)
@@ -592,8 +592,8 @@ func taskItems(ts []tallyfy.Task) []any {
 }
 
 // findTask returns the first task whose ID equals sel or whose title matches
-// sel case-insensitively. It passes over the tasks with a time in ArchivedAt, see
-// taskIsOpen. When only those match, it returns one of them and false.
+// sel case-insensitively. A task with no time in ArchivedAt comes before the others.
+// The others still count, because an archived process has no other tasks.
 func findTask(tasks []tallyfy.Task, sel string) (match tallyfy.Task, found bool) {
 	for _, t := range tasks {
 		if t.ID != sel && !strings.EqualFold(t.Title, sel) {
@@ -602,9 +602,11 @@ func findTask(tasks []tallyfy.Task, sel string) (match tallyfy.Task, found bool)
 		if t.ArchivedAt == nil {
 			return t, true
 		}
-		match = t
+		if !found {
+			match, found = t, true
+		}
 	}
-	return match, false
+	return match, found
 }
 
 // taskIsComplete reports whether a task has reached a completed state.

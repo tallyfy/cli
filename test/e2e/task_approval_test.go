@@ -85,23 +85,27 @@ func TestTaskWaitReadsTheApprovalAnswer(t *testing.T) {
 	}
 }
 
-// A process's task list holds its deleted tasks too, with the status they had. None
-// of them answers for the task that is there now.
-func TestTaskWaitPassesOverDeletedTasks(t *testing.T) {
+// A task in a process's task list has archived_at when it was deleted, and also when its
+// process is archived. So one without it answers first, and the others count when they are
+// all there is.
+func TestTaskWaitReadsArchivedTasksLast(t *testing.T) {
 	task := func(id, title, fields string) string {
 		return fmt.Sprintf(`{"id":%q,"title":%q,"task_type":"approval",%s}`, id, title, fields)
 	}
 	const (
 		approved = `"status":"completed","is_approved":true,"completed_at":"2026-12-01T10:00:00Z"`
+		rejected = `"status":"completed","is_approved":false,"completed_at":"2026-12-01T10:00:00Z"`
 		open     = `"status":"in-progress","is_approved":null,"completed_at":null`
-		deleted  = `,"archived_at":"2026-12-01T11:00:00Z"`
+		archived = `,"archived_at":"2026-12-01T11:00:00Z"`
 	)
 	tasks := strings.Join([]string{
-		task("vp_old", "VP sign-off", approved+deleted),
+		task("vp_old", "VP sign-off", approved+archived),
 		task("vp_new", "VP sign-off", open),
-		task("cto_old", "CTO sign-off", open+deleted),
+		task("cto_old", "CTO sign-off", open+archived),
 		task("cto_new", "CTO sign-off", approved),
-		task("cfo_old", "CFO sign-off", approved+deleted),
+		task("cfo", "CFO sign-off", approved+archived),
+		task("legal", "Legal sign-off", rejected+archived),
+		task("board", "Board sign-off", open+archived),
 	}, ",")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if authorized(w, r) {
@@ -110,21 +114,24 @@ func TestTaskWaitPassesOverDeletedTasks(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	const onlyDeleted = "(last status: deleted, or in an archived process)"
 	for _, tc := range []struct {
-		name, task string
+		name       string
+		tasks      []string // a title, an ID or both
 		wantCode   int
 		wantStderr string
 	}{
-		{"approved and deleted, the new one is open", "VP sign-off", 1, "(last status: in-progress)"},
-		{"open and deleted, the new one is approved", "CTO sign-off", 0, `task "CTO sign-off" is complete`},
-		{"only a deleted one", "CFO sign-off", 1, onlyDeleted},
-		{"a deleted one by its ID", "vp_old", 1, onlyDeleted},
+		{"approved and deleted, the new one is open", []string{"VP sign-off"}, 1, "(last status: in-progress)"},
+		{"open and deleted, the new one is approved", []string{"CTO sign-off"}, 0, "is complete"},
+		{"approved in an archived process", []string{"CFO sign-off", "cfo"}, 0, "is complete"},
+		{"rejected in an archived process", []string{"Legal sign-off", "legal"}, 10, "was rejected"},
+		{"open in an archived process", []string{"Board sign-off", "board"}, 1, "(last status: deleted, or in an archived process)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := run(t, srv.URL, "", "task", "wait", "--process", "run_gate", "--task", tc.task, "--timeout", "0s")
-			if res.code != tc.wantCode || !strings.Contains(res.stderr, tc.wantStderr) {
-				t.Errorf("exit = %d, want %d and %q; stderr=%s", res.code, tc.wantCode, tc.wantStderr, res.stderr)
+			for _, sel := range tc.tasks {
+				res := run(t, srv.URL, "", "task", "wait", "--process", "run_gate", "--task", sel, "--timeout", "0s")
+				if res.code != tc.wantCode || !strings.Contains(res.stderr, tc.wantStderr) {
+					t.Errorf("%s: exit = %d, want %d and %q; stderr=%s", sel, res.code, tc.wantCode, tc.wantStderr, res.stderr)
+				}
 			}
 		})
 	}
