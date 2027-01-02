@@ -73,7 +73,7 @@ Name a blueprint by its ID, not by its title. `tallyfy blueprint list` shows eac
 
 ## What the CLI is for
 
-- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and the blueprint's own kick-off form across, and points the variables in your texts at the new fields. When the original was published, the import publishes the new blueprint too, and it exits with code 9 when it cannot. Before it creates anything, it looks in the org for the blueprints that a step launches, and for the lists and list columns that a field uses. When the org lacks one of them, the import stops with exit code 7. Only an administrator sees every list, so anybody else gets a warning about a list that they cannot see. The import leaves off an assignee, a guest or a default tag that the org would refuse, and a warning names each one. It does not check a kick-off form that the blueprint borrows from another one, or a default folder for its processes. Another warning is about what the file does not hold, such as job titles and tags. Automations are not copied yet. `tallyfy blueprint import --help` says more about each of these. An export says so when the file holds guests' email addresses or webhook addresses, because those should not go into a public repository.
+- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and the blueprint's own kick-off form across, and points the variables in your texts at the new fields. When the original was published, the import publishes the new blueprint too, and it exits with code 9 when it cannot. Before it creates anything, it looks in the org for the blueprints that a step launches, and for the lists and list columns that a field uses. When the org lacks one of them, the import stops with exit code 7. Only an administrator sees every list, so anybody else gets a warning about a list that they cannot see. The import leaves off an assignee, a guest or a default tag that the org would refuse, and a warning names each one. It does not check a kick-off form that the blueprint borrows from another one, a default folder for its processes, or the member who shares its public kick-off form. A warning names that member. Another warning is about what the file does not hold, such as job titles and tags. Automations are not copied yet. `tallyfy blueprint import --help` says more about each of these. An export says so when the file holds guests' email addresses or webhook addresses, because those should not go into a public repository.
   ```sh
   tallyfy blueprint export bp_123 --org org_sandbox > blueprints/onboarding.json
   tallyfy blueprint import blueprints/onboarding.json --org org_prod --dry-run
@@ -121,12 +121,12 @@ Every command returns a stable exit code, so pipelines can branch on the outcome
 | 1 | Generic error |
 | 2 | Usage or bad flags, or a project value that waits for `tallyfy trust` |
 | 3 | Authentication error |
-| 4 | Blocked by a permission rule |
+| 4 | Blocked by a permission rule, by a limit in the managed settings that cannot be read, or because `tallyfy api` cannot read a request in full |
 | 5 | Not found |
 | 6 | Rate-limited after retries |
 | 7 | Validation error, or an import that needs a blueprint or a list the organization does not have |
 | 8 | Blocked by a hook |
-| 9 | Partial failure in a bulk operation |
+| 9 | Partial failure in a bulk operation, or an import that made the blueprint and could not publish it |
 | 10 | The approval task that `task wait` waited for ended without an approval |
 
 ## Configuration and safety
@@ -205,7 +205,7 @@ tallyfy update --check
 tallyfy update
 ```
 
-At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing.
+At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing. An install that Homebrew manages is sent to `brew upgrade`, also with `--dry-run`.
 
 (If you installed via Homebrew, use `brew upgrade tallyfy/tap/tallyfy` instead.)
 
