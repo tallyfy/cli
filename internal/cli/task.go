@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +54,11 @@ func newTaskListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List tasks (org-wide, in a process, yours, or a user's)",
-		Args:  cobra.NoArgs,
+		Long: `List tasks, the first page of them unless you pass --all.
+
+With --open the command reads every page and lists only the tasks that somebody
+still has to do. It leaves out each task that is completed or was skipped.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)
 			if err != nil {
@@ -72,6 +77,7 @@ func newTaskListCmd() *cobra.Command {
 			user, _ := cmd.Flags().GetString("user")
 			all, _ := cmd.Flags().GetBool("all")
 			limit, _ := cmd.Flags().GetInt("limit")
+			open, _ := cmd.Flags().GetBool("open")
 
 			sources := 0
 			for _, on := range []bool{process != "", mine, user != ""} {
@@ -84,6 +90,9 @@ func newTaskListCmd() *cobra.Command {
 			}
 
 			opts := tallyfy.ListOptions{All: all, Limit: limit}
+			if open {
+				opts = tallyfy.ListOptions{All: true} // --limit counts the open ones, below
+			}
 			var tasks []tallyfy.Task
 			switch {
 			case process != "":
@@ -99,12 +108,19 @@ func newTaskListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if open {
+				tasks = slices.DeleteFunc(tasks, func(t tallyfy.Task) bool { return !taskIsOpen(t) })
+				if limit > 0 && len(tasks) > limit {
+					tasks = tasks[:limit]
+				}
+			}
 			return ctx.RenderList(taskListColumns, taskRows(tasks), taskItems(tasks))
 		},
 	}
 	cmd.Flags().String("process", "", "list tasks in this process (run) ID")
 	cmd.Flags().Bool("mine", false, "list only tasks assigned to you")
 	cmd.Flags().String("user", "", "list tasks owned by this user ID")
+	cmd.Flags().Bool("open", false, "list only tasks that are not completed or skipped, from every page")
 	cmd.Flags().Bool("all", false, "fetch every page (not just the first)")
 	cmd.Flags().Int("limit", 0, "maximum number of tasks to return (0 = no limit)")
 	return cmd
@@ -591,6 +607,11 @@ func taskIsComplete(t tallyfy.Task) bool {
 		return true
 	}
 	return false
+}
+
+// taskIsOpen reports whether somebody still has to do a task.
+func taskIsOpen(t tallyfy.Task) bool {
+	return !taskIsComplete(t) && !strings.EqualFold(strings.TrimSpace(t.Status), "auto-skipped")
 }
 
 // typeApproval is the task_type of an approval task.

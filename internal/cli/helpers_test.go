@@ -274,7 +274,7 @@ func TestProcessLaunchPayload(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := processLaunchPayload(tc.blueprintID, tc.procName, tc.prerun)
+			raw, err := processLaunchPayload(launchTarget{blueprint: tc.blueprintID}, tc.procName, tc.prerun)
 			if err != nil {
 				t.Fatalf("processLaunchPayload error: %v", err)
 			}

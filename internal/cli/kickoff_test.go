@@ -1032,7 +1032,7 @@ func TestCSVRoundTripToLaunchBody(t *testing.T) {
 	}
 	for i, rec := range rows {
 		name, values := csvRowFields(header, rec, 0)
-		raw, err := kickoffLaunchPayload("bp-123", name, values, resolved, nil)
+		raw, err := kickoffLaunchPayload(launchTarget{blueprint: "bp-123"}, name, values, resolved, nil)
 		if err != nil {
 			t.Fatalf("row %d: kickoffLaunchPayload error: %v", i, err)
 		}
