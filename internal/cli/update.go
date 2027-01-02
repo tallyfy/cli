@@ -28,6 +28,7 @@ nothing.
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
 directed to ` + "`brew upgrade`" + ` instead, also with --check and --dry-run.
+Homebrew gets no prerelease, so the command looks at the stable channel there.
 
 Your organization's managed settings can limit the versions you may run. This
 command starts outside those limits too. It looks at the newest release, or at

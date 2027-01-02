@@ -76,16 +76,21 @@ func TestMaybeNoticeOnceADay(t *testing.T) {
 	}
 }
 
-// Homebrew updates its own install, where `tallyfy update` refuses.
+// Homebrew updates its own install, where `tallyfy update` refuses. It has no prerelease,
+// so the message names none, also on the latest channel.
 func TestMaybeNoticeUnderHomebrew(t *testing.T) {
-	noticeSetup(t, State{})
-	fakeExecutable(t, "/opt/homebrew/Cellar/tallyfy/0.1.0/bin/tallyfy")
-	githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
-	var buf bytes.Buffer
-	MaybeNotice(noticeCfg(), &buf, "table", false)
-	want := "A new version of tallyfy is available: v0.1.0 -> v0.2.0 (run: brew upgrade tallyfy/tap/tallyfy)\n"
-	if buf.String() != want {
-		t.Errorf("got %q, want %q", buf.String(), want)
+	for _, channel := range []string{"stable", "latest"} {
+		noticeSetup(t, State{})
+		fakeExecutable(t, "/opt/homebrew/Cellar/tallyfy/0.1.0/bin/tallyfy")
+		githubStub(t, stubRelease("v0.2.0", false, false, true), []map[string]any{stubRelease("v0.3.0-rc.1", false, true, true)}, nil)
+		cfg := noticeCfg()
+		cfg.UpdateChannel = channel
+		var buf bytes.Buffer
+		MaybeNotice(cfg, &buf, "table", false)
+		want := "A new version of tallyfy is available: v0.1.0 -> v0.2.0 (run: brew upgrade tallyfy/tap/tallyfy)\n"
+		if buf.String() != want {
+			t.Errorf("%s channel: got %q, want %q", channel, buf.String(), want)
+		}
 	}
 }
 

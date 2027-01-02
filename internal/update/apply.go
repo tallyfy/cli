@@ -69,10 +69,16 @@ func Target() (string, error) {
 	return target, nil
 }
 
+// underHomebrew reports whether Homebrew manages the running binary.
+func underHomebrew() bool {
+	_, err := Target()
+	var brew *BrewInstallError
+	return errors.As(err, &brew)
+}
+
 // Command returns the command that updates the running binary.
 func Command() string {
-	var brew *BrewInstallError
-	if _, err := Target(); errors.As(err, &brew) {
+	if underHomebrew() {
 		return brewCommand
 	}
 	return "tallyfy update"

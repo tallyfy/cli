@@ -123,7 +123,7 @@ func TestManagedSettings(t *testing.T) {
 				t.Errorf("%q under Homebrew: exit = %d, downloads = %d, want 1, none and the brew command; got %s%s", args, res.code, downloads.Load(), res.stdout, res.stderr)
 			}
 		}
-		res = runProgram(t, brew, ws.dir, ws.env(), "update", "--check")
+		res = runProgram(t, brew, ws.dir, ws.env(), "update", "--check", "--channel", "latest")
 		if res.code != 0 || !strings.Contains(res.stderr, "update available: 1.2.0 -> v1.3.0 (run `brew upgrade tallyfy/tap/tallyfy`)") {
 			t.Errorf("update --check under Homebrew: exit = %d, want 0 and the brew command; got %s", res.code, res.stderr)
 		}
