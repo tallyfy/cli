@@ -407,8 +407,9 @@ step launches another blueprint that the org does not have, or a form field uses
 list, or a column of it, that the org does not have. Only an administrator sees every
 list of an org. For anybody else a list that they cannot see gets a warning, and the
 API refuses the field when the org does not have the list. The import does not check a
-kick-off form that the blueprint borrows from another one, or a default folder for its
-processes.
+kick-off form that the blueprint borrows from another one, a default folder for its
+processes, or the member who shares its public kick-off form. A warning names that
+member.
 
 It leaves off these when the org would refuse them, with one warning for each kind
 naming every one it left off:
@@ -427,6 +428,8 @@ The import also warns about
     limits on who can use it
   - settings that work from the moment of the import: webhook addresses, the
     public library and the public kick-off form
+  - a kick-off title that differs from the blueprint's title, in a file from
+    version 0.1.6 or earlier, because it can be an old copy of that title
 
 When the original was published, the import publishes the new blueprint too. That
 needs the permission Blueprint(publish). When it cannot be published, the import says
@@ -450,7 +453,7 @@ command that publishes it. When the original was a draft, a warning names it.`,
 			if err := ctx.Guard("Blueprint", "import", hooks.PreImport, evtPayload); err != nil {
 				return err
 			}
-			for _, line := range plan.leftOut(org) {
+			for _, line := range append(plan.leftOut(org), plan.toCheck(org)...) {
 				ctx.warnf("%s", line)
 			}
 			if live := plan.live(); len(live) > 0 {

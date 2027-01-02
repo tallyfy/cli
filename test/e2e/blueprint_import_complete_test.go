@@ -158,14 +158,75 @@ func TestBlueprintImportKeepsTheKickoffTexts(t *testing.T) {
 	}
 }
 
+// An import says what it takes from the file without a check: a kick-off title that an
+// older file may hold as a copy of an earlier title, and the member who shares the
+// public kick-off form. It sends both as the file has them.
+func TestBlueprintImportNamesWhatToCheck(t *testing.T) {
+	const (
+		titles = `warning: the kick-off form gets the title "Onboarding", and the blueprint gets "Onboarding 2027".`
+		sharer = "warning: the file names user 456 as the member who shares the public kick-off form, and the import does not check that this is a member of org org_test."
+	)
+	retitled := func(bp map[string]any, _ []map[string]any) {
+		bp["title"], bp["kickoff_title"] = "Onboarding 2027", "Onboarding"
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(bp map[string]any, steps []map[string]any)
+		want []string
+	}{
+		{"an older file with a new title", retitled, []string{titles}},
+		{"an older file with one title", func(bp map[string]any, _ []map[string]any) { bp["kickoff_title"] = bp["title"] }, nil},
+		{"a file that holds the count", func(bp map[string]any, steps []map[string]any) {
+			retitled(bp, steps)
+			bp["not_in_export"] = map[string]any{"tags": 0}
+		}, nil},
+		{"a file written by hand", func(bp map[string]any, steps []map[string]any) {
+			retitled(bp, steps)
+			delete(bp, "id")
+		}, nil},
+		{"a sharing member", func(bp map[string]any, _ []map[string]any) { bp["kickoff_sharing_user_id"] = 456 }, []string{sharer}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := importFile(t, "org_source", tc.edit)
+			for _, flag := range []string{"--yes", "--dry-run"} {
+				_, srv := newImportAPI(t)
+				res := run(t, srv.URL, "", flag, "blueprint", "import", path)
+				var got []string
+				for _, line := range warnings(res.stderr) {
+					if strings.Contains(line, "kick-off form") {
+						got = append(got, line)
+					}
+				}
+				if res.code != 0 || len(got) != len(tc.want) || len(got) == 1 && !strings.HasPrefix(got[0], tc.want[0]) {
+					t.Errorf("%s: exit = %d, warnings %q, want 0 and %q", flag, res.code, got, tc.want)
+				}
+			}
+			api, srv := newImportAPI(t)
+			id := importedID(t, run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json").stdout)
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			var file map[string]json.RawMessage
+			data, err := os.ReadFile(path)
+			if err != nil || json.Unmarshal(data, &file) != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			for _, key := range []string{"kickoff_title", "kickoff_sharing_user_id"} {
+				if got := templateField(t, api, id, key); got != string(file[key]) {
+					t.Errorf("%s = %s, want %s as in the file", key, got, file[key])
+				}
+			}
+		})
+	}
+}
+
 // An export counts what its file does not hold, without the names, and an import
-// says each kind. The dry run says the same.
+// says each kind. A right that a member and a group have is one limit. The dry run says the same.
 func TestBlueprintExportCountsWhatItLeavesOut(t *testing.T) {
 	api, srv := newImportAPI(t)
 	configure(api, func(a *importAPI) {
 		for key, value := range map[string]string{
 			"tags":            `{"data":[{"id":"t1","title":"secret tag"}]}`,
-			"permissions":     `{"data":{"checklist_read":[123],"checklist_edit":[],"process_launch_group":["g1"],"checklist_read_guest":["guest_1"],"checklist_read_guest_group":["g2","g3"]}}`,
+			"permissions":     `{"data":{"checklist_read":[123],"checklist_read_group":[],"checklist_edit":[],"checklist_edit_group":[],"process_launch":[123],"process_launch_group":["g1"],"checklist_read_guest":["guest_1"],"checklist_read_guest_group":["g2","g3"]}}`,
 			"member_watchers": `{"data":[{"id":"w1"}]}`,
 			"guest_watchers":  `{"data":[{"id":"w2"}]}`,
 			"assets":          `{"data":[{"id":"f1"}]}`,

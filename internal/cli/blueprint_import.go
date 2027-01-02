@@ -923,10 +923,12 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 }
 
 // guestRefusal says why the org would refuse this guest email on a step, or
-// "" when it would take it. It checks what the API checks, in the same
-// order: the email is lowercased, then refused when single sign-on is on and
-// the part after the "@" is one of the org's company domains, or when it is
-// a member's email address.
+// "" when neither of its two checks does. Like the API it lowercases the
+// email, and refuses it when single sign-on is on and the part after the "@"
+// is one of the org's company domains, or when it is a member's email address.
+// Before those two, the API checks the address itself: its form, whether its
+// domain takes mail, and whether its host is allowed. Only the API can answer
+// that, so createImportStep leaves off a guest that the API refuses.
 func (t *targetOrg) guestRefusal(email string) string {
 	e := strings.ToLower(email)
 	if t.ssoDomains != nil {

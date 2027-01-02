@@ -49,21 +49,23 @@ func readNotInExport(cctx context.Context, ctx *Context, org, id string) (*notIn
 		Watchers: count(bp.MemberWatchers) + count(bp.GuestWatchers),
 		Files:    count(bp.Assets),
 	}
-	// One list of members or groups for each right, empty while every member has that
-	// right. Two more lists hold the guests and guest groups the blueprint is shared
-	// with, and those limit nobody.
+	// Each right has a list of members and a list of groups, both empty while every
+	// member has that right. Two more lists hold the guests and guest groups the
+	// blueprint is shared with, and those limit nobody.
 	var rights struct {
 		Data map[string][]json.RawMessage `json:"data"`
 	}
 	_ = json.Unmarshal(bp.Permissions, &rights)
+	limited := map[string]bool{}
 	for right, who := range rights.Data {
 		switch {
 		case strings.Contains(right, "_guest"):
 			n.SharedWith += len(who)
 		case len(who) > 0:
-			n.Permissions++
+			limited[strings.TrimSuffix(right, "_group")] = true
 		}
 	}
+	n.Permissions = len(limited)
 	steps, err := includeItems(bp.Steps)
 	if err != nil {
 		return nil, err
@@ -110,6 +112,20 @@ func (p *importPlan) leftOut(org string) []string {
 	add(p.webhookEvents, "a choice of webhook events in %d place(s)")
 	if p.inFolder {
 		lines = append(lines, "the original was in a folder, and the new blueprint is in none")
+	}
+	return lines
+}
+
+// toCheck returns one line for each thing that the import takes from the file as it
+// is, and that may not be right for the new blueprint.
+func (p *importPlan) toCheck(org string) []string {
+	var lines []string
+	title, formTitle := idKey(p.template["title"]), idKey(p.template["kickoff_title"])
+	if p.exported && p.notInFile == nil && formTitle != "" && formTitle != title {
+		lines = append(lines, fmt.Sprintf("the kick-off form gets the title %q, and the blueprint gets %q. A file from version 0.1.6 or earlier can hold an old copy of the blueprint's title there. When the form should have the title of the blueprint, take kickoff_title out of the file", formTitle, title))
+	}
+	if user := idKey(p.template["kickoff_sharing_user_id"]); user != "" {
+		lines = append(lines, fmt.Sprintf("the file names user %s as the member who shares the public kick-off form, and the import does not check that this is a member of org %s. When it is not, the form runs as the owner of the new blueprint, so choose the member in Tallyfy", user, org))
 	}
 	return lines
 }
