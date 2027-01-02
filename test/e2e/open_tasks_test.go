@@ -12,12 +12,12 @@ import (
 	"testing"
 )
 
-// `task list --open` leaves out each task that is done or was skipped, from every
-// page, and --limit counts the open ones.
+// `task list --open` leaves out each task that is done, was skipped or belongs to a
+// cancelled process, from every page, and --limit counts the open ones.
 func TestTaskListOpen(t *testing.T) {
 	pages := map[string]string{
 		"1": `[{"id":"t_done","title":"a","status":"completed"},{"id":"t_done_2","title":"b","status":"in-progress","completed_at":"2026-06-01"},{"id":"t_1","title":"c","status":"not-started"}]`,
-		"2": `[{"id":"t_skipped","title":"d","status":"auto-skipped"},{"id":"t_2","title":"e","status":"in-progress","completed_at":null},{"id":"t_3","title":"f","status":"not-started"}]`,
+		"2": `[{"id":"t_skipped","title":"d","status":"auto-skipped"},{"id":"t_cancelled","title":"g","status":"cancelled"},{"id":"t_2","title":"e","status":"in-progress","completed_at":null},{"id":"t_3","title":"f","status":"not-started"}]`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(w, r) {

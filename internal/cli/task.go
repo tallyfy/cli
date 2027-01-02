@@ -57,7 +57,8 @@ func newTaskListCmd() *cobra.Command {
 		Long: `List tasks, the first page of them unless you pass --all.
 
 With --open the command reads every page and lists only the tasks that somebody
-still has to do. It leaves out each task that is completed or was skipped.`,
+still has to do. It leaves out each task that is completed or was skipped, and the
+tasks of a cancelled process.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)
@@ -120,7 +121,7 @@ still has to do. It leaves out each task that is completed or was skipped.`,
 	cmd.Flags().String("process", "", "list tasks in this process (run) ID")
 	cmd.Flags().Bool("mine", false, "list only tasks assigned to you")
 	cmd.Flags().String("user", "", "list tasks owned by this user ID")
-	cmd.Flags().Bool("open", false, "list only tasks that are not completed or skipped, from every page")
+	cmd.Flags().Bool("open", false, "list only tasks that are not completed, skipped or cancelled, from every page")
 	cmd.Flags().Bool("all", false, "fetch every page (not just the first)")
 	cmd.Flags().Int("limit", 0, "maximum number of tasks to return (0 = no limit)")
 	return cmd
@@ -609,9 +610,11 @@ func taskIsComplete(t tallyfy.Task) bool {
 	return false
 }
 
-// taskIsOpen reports whether somebody still has to do a task.
+// taskIsOpen reports whether somebody still has to do a task. A task that nobody
+// completed has the status cancelled once its process is cancelled.
 func taskIsOpen(t tallyfy.Task) bool {
-	return !taskIsComplete(t) && !strings.EqualFold(strings.TrimSpace(t.Status), "auto-skipped")
+	status := strings.ToLower(strings.TrimSpace(t.Status))
+	return !taskIsComplete(t) && status != "auto-skipped" && status != "cancelled"
 }
 
 // typeApproval is the task_type of an approval task.
