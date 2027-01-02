@@ -151,7 +151,9 @@ func (n importNeed) missingList(list *tallyfy.List) string {
 }
 
 // checkNeeds stops the import when org does not have a blueprint, a list or a column
-// of a list that the file needs.
+// of a list that the file needs. Only an administrator sees every list of an org. For
+// anybody else a list that they cannot see is a warning, because the API takes a field
+// with any list of the org.
 func checkNeeds(cctx context.Context, ctx *Context, org string, n importNeeds) error {
 	has := map[string]bool{}
 	if len(n.blueprints) > 0 {
@@ -161,27 +163,37 @@ func checkNeeds(cctx context.Context, ctx *Context, org string, n importNeeds) e
 		}
 		has = found
 	}
-	lists := map[string]*tallyfy.List{}
+	lists, seesAll := map[string]*tallyfy.List{}, true
 	for _, id := range needIDs(n.lists) {
 		list, err := ctx.API.FindList(cctx, org, id)
+		if err == nil && list == nil {
+			seesAll, err = ctx.API.IsAdmin(cctx, org)
+		}
 		if err != nil {
 			return err
 		}
 		lists[id] = list
 	}
-	var missing []string
+	var missing, unseen []string
 	for _, b := range n.blueprints {
 		if !has[b.id] {
 			missing = append(missing, fmt.Sprintf("blueprint %s, which %s", b.id, b.user))
 		}
 	}
 	for _, l := range n.lists {
-		if what := l.missingList(lists[l.id]); what != "" {
+		switch what := l.missingList(lists[l.id]); {
+		case what == "":
+		case lists[l.id] == nil && !seesAll:
+			unseen = append(unseen, what)
+		default:
 			missing = append(missing, what)
 		}
 	}
 	if len(missing) > 0 {
 		return &importMissingError{org: org, missing: missing}
+	}
+	if len(unseen) > 0 {
+		ctx.warnf("you cannot see these in org %s, so the import could not check them: %s. The API refuses a field whose list is not in the org, and then the import stops there", org, strings.Join(unseen, ", "))
 	}
 	return nil
 }

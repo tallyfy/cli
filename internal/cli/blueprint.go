@@ -321,8 +321,14 @@ JSON to stdout, or to --out. ` + "`tallyfy blueprint import`" + ` reads this for
 Two keys come before the API's own:
   exported_from_org  the org the file comes from
   not_in_export      how many job titles, tags, default watchers, attached files
-                     and limits on access the blueprint has. The file does not
-                     hold them, so an import can only say that they are missing.
+                     and limits on access the blueprint has, and how many guests
+                     and guest groups it is shared with (shared_with). The file
+                     does not hold them, so an import can only say that they are
+                     missing.
+
+The file holds a title for the kick-off form only when it differs from the title
+of the blueprint. Without one, the form of an imported blueprint takes the title
+that the file gives the blueprint.
 
 The file can hold email addresses of guests and webhook addresses. The command
 says so when it does, because such a file should not go into a public place.`,
@@ -351,9 +357,17 @@ says so when it does, because such a file should not go into a public place.`,
 			if private := privateData(raw); private != "" {
 				ctx.warnf("the file holds %s, so keep it private", private)
 			}
-			// Record the source org, so an import can tell whether the step
-			// assignees belong to the org it imports into.
-			return l6WritePrettyJSON(withFirstKey(raw, exportOrgField, org), out)
+			raw = withFirstKey(raw, exportOrgField, org)
+			// The API stores the title a second time for the kick-off form. Without the
+			// copy, a title that is changed in the file reaches the form too.
+			var titles struct {
+				Blueprint string `json:"title"`
+				Kickoff   string `json:"kickoff_title"`
+			}
+			if json.Unmarshal(raw, &titles) == nil && titles.Kickoff == titles.Blueprint {
+				raw = withoutKey(raw, "kickoff_title")
+			}
+			return l6WritePrettyJSON(raw, out)
 		},
 	}
 	cmd.Flags().String("out", "", "write to this file instead of stdout")
@@ -383,14 +397,21 @@ part way, the error names the blueprint that was created so you can delete it.
 Variables in the texts, and the form fields in the text of a document, point at
 the new fields after the import. A step that launches its own blueprint launches
 the new one. The import does not change the text of a form field after it makes the
-field. When that text names a field that is made later, a warning names the place,
+field. When that text names a field that is made later or together with it, such as
+another field of the same step or another kick-off field, a warning names the place,
 so that you can change it in Tallyfy.
 
-Before it creates anything, the import checks the file against the org, also when
-the file comes from that same org. It stops with exit code 7 when a step launches
-another blueprint that the org does not have, or a form field uses a list, or a
-column of it, that the org does not have. It leaves off these when the org would
-refuse them, with one warning for each kind naming every one it left off:
+Before it creates anything, the import checks these things of the file against the
+org, also when the file comes from that same org. It stops with exit code 7 when a
+step launches another blueprint that the org does not have, or a form field uses a
+list, or a column of it, that the org does not have. Only an administrator sees every
+list of an org. For anybody else a list that they cannot see gets a warning, and the
+API refuses the field when the org does not have the list. The import does not check a
+kick-off form that the blueprint borrows from another one, or a default folder for its
+processes.
+
+It leaves off these when the org would refuse them, with one warning for each kind
+naming every one it left off:
   - users and groups assigned to the blueprint or to a step that are not
     members or groups of that org
   - the blueprint's default tag, when that org does not have it
@@ -408,8 +429,9 @@ The import also warns about
     public library and the public kick-off form
 
 When the original was published, the import publishes the new blueprint too. That
-needs the permission Blueprint(publish). When it stays a draft, a warning names the
-command that publishes it, because a draft cannot be launched.`,
+needs the permission Blueprint(publish). When it cannot be published, the import says
+why and exits with code 9. A draft cannot be launched, so the message names the
+command that publishes it. When the original was a draft, a warning names it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, org, err := blueprintContext(cmd)
@@ -442,7 +464,7 @@ command that publishes it, because a draft cannot be launched.`,
 				ctx.DryRunf("then %d milestone(s) (POST /organizations/%s/stages) and %d step(s) in order (POST /organizations/%s/checklists/{new id}/steps)",
 					len(plan.milestones), org, len(plan.steps), org)
 				ctx.DryRunf("then edit the blueprint or a step once more where a text names a new form field or a deadline counts from a later step (PUT /organizations/%s/checklists/{new id} and .../steps/{step id})", org)
-				publishImported(cmd.Context(), ctx, org, "{new id}", plan)
+				notPublished := publishImported(cmd.Context(), ctx, org, "{new id}", plan)
 				if n := plan.needs(); n.any() {
 					ctx.DryRunf("first check that org %s has %s, and stop when one is missing", org, output.Printable(n.describe()))
 				}
@@ -454,12 +476,13 @@ command that publishes it, because a draft cannot be launched.`,
 				} else {
 					ctx.Printf("stripped system fields: %s\n", strings.Join(plan.stripped, ", "))
 				}
-				return nil
+				return notPublished
 			}
 			res, err := runBlueprintImport(cmd.Context(), ctx, org, plan)
 			if err != nil {
 				return err
 			}
+			notPublished := publishImported(cmd.Context(), ctx, org, res.blueprint.ID, plan)
 			evtPayload.ID = res.blueprint.ID
 			ctx.FirePost(hooks.PostImport, evtPayload, "Blueprint", "import")
 			ctx.Infof("imported blueprint %s with %d step(s) and %d milestone(s)\n", res.blueprint.ID, res.steps, res.milestones)
@@ -469,7 +492,10 @@ command that publishes it, because a draft cannot be launched.`,
 			if fresh, freshRaw, gerr := ctx.API.GetBlueprint(cmd.Context(), org, res.blueprint.ID, nil); gerr == nil {
 				b, raw = fresh, freshRaw
 			}
-			return blueprintRenderResult(ctx, b, raw)
+			if err := blueprintRenderResult(ctx, b, raw); err != nil {
+				return err
+			}
+			return notPublished
 		},
 	}
 }

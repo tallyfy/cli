@@ -297,6 +297,45 @@ func TestBlueprintImportStopsWhenTheOrgLacksWhatItNeeds(t *testing.T) {
 	}
 }
 
+// Only an administrator sees every list of an org. Anybody else gets a warning about a
+// list that they cannot see, and the API decides: it takes a list of the org, and
+// refuses a field whose list is not there.
+func TestBlueprintImportOfAListYouCannotSee(t *testing.T) {
+	path := importFile(t, "org_test", func(_ map[string]any, steps []map[string]any) {
+		capture(steps[1])["list"] = map[string]any{"id": 12, "label": 1, "key": 2}
+	})
+	const want = `you cannot see these in org org_test, so the import could not check them: list 12 with its columns 1 and 2, which the field "wq4260 dropdown" on step 2 ("wq4260 import step 2") uses. `
+	for _, tc := range []struct {
+		name   string
+		role   string
+		exists bool
+		code   int
+		warns  bool
+	}{
+		{"a colleague's list", "standard", true, 0, true},
+		{"no such list", "standard", false, 7, true},
+		{"an administrator sees it", "admin", true, 0, false},
+		{"an administrator sees that it is not there", "admin", false, 7, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, srv := newImportAPI(t)
+			configure(api, func(a *importAPI) {
+				a.role, a.privateLists = tc.role, map[string]bool{"12": true}
+				if tc.exists {
+					a.lists["12"] = []int{1, 2}
+				}
+			})
+			res := run(t, srv.URL, "", "--yes", "blueprint", "import", path)
+			if res.code != tc.code || strings.Contains(res.stderr, want) != tc.warns {
+				t.Errorf("exit = %d, want %d, and the warning = %t; stderr=%s", res.code, tc.code, tc.warns, res.stderr)
+			}
+			if stopped := strings.Contains(res.stderr, "nothing was imported"); stopped != (tc.code != 0 && !tc.warns) {
+				t.Errorf("stopped before anything was made = %t; stderr=%s", stopped, res.stderr)
+			}
+		})
+	}
+}
+
 // A field names two columns of its list. The API refuses a column of another list, so
 // a list whose columns have other IDs stops the import too.
 func TestBlueprintImportStopsWhenTheListHasOtherColumns(t *testing.T) {
@@ -392,8 +431,10 @@ func TestBlueprintImportNamesWhatIsLive(t *testing.T) {
 	path := importFile(t, "org_source", func(bp map[string]any, steps []map[string]any) {
 		bp["webhook"], bp["is_public"], bp["is_public_kickoff"] = "https://hooks.example/a?key=s3cret", true, true
 		steps[1]["webhook"] = "https://hooks.example/b?key=s3cret"
+		steps[2]["webhook_step_url"] = "https://hooks.example/d?key=s3cret"
 	})
 	want := `warning: these settings work in org org_test right after the import: the blueprint's webhook address, the webhook address of step 2 ("wq4260 import step 2"), ` +
+		`the webhook address of step 3 ("wq4260 import step 3"), ` +
 		"the public library switch, the public kick-off form switch. Take out of the file what should not"
 	api, srv := newImportAPI(t)
 	for _, flag := range []string{"--dry-run", "--yes"} {
@@ -413,8 +454,9 @@ func TestBlueprintImportNamesWhatIsLive(t *testing.T) {
 	}
 }
 
-// A blueprint that was published is published after the import. A draft, or one
-// that could not be published, gets a warning with the command.
+// A blueprint that was published is published after the import, and a draft gets a
+// warning with the command. When the publish fails, the import says so as an error,
+// also with --quiet, and exits with code 9, because the new blueprint is there.
 func TestBlueprintImportPublishesAPublishedBlueprint(t *testing.T) {
 	versions := func(enabled, published bool) string {
 		return importFile(t, "org_source", func(bp map[string]any, _ []map[string]any) {
@@ -427,13 +469,14 @@ func TestBlueprintImportPublishesAPublishedBlueprint(t *testing.T) {
 		enabled, published bool
 		refused, denied    bool
 		publishes          int
-		warning            string
+		message            string
+		code               int
 	}{
-		{"published", true, true, false, false, 1, ""},
-		{"a draft", true, false, false, false, 0, "the new blueprint is a draft, like the original, so it cannot be launched before: " + command},
-		{"no versions", false, true, false, false, 0, ""},
-		{"refused by the API", true, true, true, false, 0, "could not be published"},
-		{"denied by a rule", true, true, false, true, 0, "permission denied for Blueprint(publish)"},
+		{"published", true, true, false, false, 1, "", 0},
+		{"a draft", true, false, false, false, 0, "warning: the new blueprint is a draft, like the original, so it cannot be launched before: " + command, 0},
+		{"no versions", false, true, false, false, 0, "", 0},
+		{"refused by the API", true, true, true, false, 0, "the new blueprint is a draft, because it could not be published: ", 9},
+		{"denied by a rule", true, true, false, true, 0, "could not be published: permission denied for Blueprint(publish)", 9},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, srv := newImportAPI(t)
@@ -445,20 +488,23 @@ func TestBlueprintImportPublishesAPublishedBlueprint(t *testing.T) {
 			// The dry run says the same, except what only the API can refuse.
 			dry := run(t, srv.URL, "", append([]string{"--dry-run"}, args...)...)
 			publishes := strings.Contains(dry.stdout, "[dry-run] then publish the new blueprint, because the original was published (PUT /organizations/org_test/checklists/{new id}/publish)\n")
-			if dry.code != 0 || publishes != (tc.enabled && tc.published && !tc.denied) || !tc.refused && !strings.Contains(dry.stderr, strings.TrimSuffix(tc.warning, "bp_imp_1")) {
-				t.Errorf("dry run: exit = %d, want 0, the publish call when there will be one, and the warning %q:\n%s%s", dry.code, tc.warning, dry.stdout, dry.stderr)
+			if !tc.refused && (dry.code != tc.code || !strings.Contains(dry.stderr, strings.TrimSuffix(tc.message, "bp_imp_1"))) || publishes != (tc.enabled && tc.published && !tc.denied) {
+				t.Errorf("dry run: exit = %d, want %d, the publish call when there will be one, and %q:\n%s%s", dry.code, tc.code, tc.message, dry.stdout, dry.stderr)
 			}
 			res := run(t, srv.URL, "", args...)
-			if res.code != 0 {
-				t.Fatalf("exit = %d, want 0; stderr=%s", res.code, res.stderr)
+			if res.code != tc.code || !strings.Contains(res.stdout, "bp_imp_1") {
+				t.Fatalf("exit = %d, want %d and the new blueprint; stdout=%s stderr=%s", res.code, tc.code, res.stdout, res.stderr)
+			}
+			if quiet := run(t, srv.URL, "", append([]string{"--quiet"}, args...)...); quiet.code != tc.code || strings.Contains(quiet.stderr, "could not be published") != (tc.code != 0) {
+				t.Errorf("with --quiet: exit = %d, want %d; stderr=%s", quiet.code, tc.code, quiet.stderr)
 			}
 			api.mu.Lock()
 			defer api.mu.Unlock()
-			if len(api.published) != tc.publishes {
-				t.Errorf("published %v, want %d", api.published, tc.publishes)
+			if len(api.published) != 2*tc.publishes {
+				t.Errorf("published %v, want %d in each of the two runs", api.published, tc.publishes)
 			}
-			if !strings.Contains(res.stderr, tc.warning) || strings.Contains(res.stderr, command) != (tc.warning != "") {
-				t.Errorf("want the warning %q with the command:\n%s", tc.warning, res.stderr)
+			if !strings.Contains(res.stderr, tc.message) || strings.Contains(res.stderr, command) != (tc.message != "") {
+				t.Errorf("want %q with the command:\n%s", tc.message, res.stderr)
 			}
 		})
 	}
@@ -519,12 +565,36 @@ func TestBlueprintExportSaysWhatIsPrivate(t *testing.T) {
 		}
 		_ = json.Unmarshal(a.source["steps"], &steps)
 		steps.Data[0]["guests"] = []any{"pat@elsewhere.example", "sam@elsewhere.example"}
+		steps.Data[1]["webhook_step_url"] = "https://hooks.example/d?key=s3cret"
 		a.source["steps"], _ = json.Marshal(steps)
 	})
 	out := filepath.Join(t.TempDir(), "export.json")
 	res := run(t, srv.URL, "", "blueprint", "export", importSource, "--out", out)
-	want := "warning: the file holds 3 guest email address(es) and 2 webhook address(es), which can carry a secret, so keep it private\n"
+	want := "warning: the file holds 3 guest email address(es) and 3 webhook address(es), which can carry a secret, so keep it private\n"
 	if res.code != 0 || res.stderr != want {
 		t.Errorf("exit = %d, stderr = %q, want %q", res.code, res.stderr, want)
+	}
+}
+
+// The API stores the blueprint's title a second time for its kick-off form. An export
+// leaves that copy out, so a title that is changed in the file reaches the form of the
+// imported blueprint too. A title of the form's own is kept.
+func TestBlueprintExportLeavesOutACopyOfTheTitle(t *testing.T) {
+	api, srv := newImportAPI(t)
+	var title string
+	_ = json.Unmarshal(api.source["title"], &title)
+	for kickoffTitle, want := range map[string]string{title: "", "Tell us about the customer": `"Tell us about the customer"`} {
+		configure(api, func(a *importAPI) { a.source["kickoff_title"], _ = json.Marshal(kickoffTitle) })
+		out := filepath.Join(t.TempDir(), "export.json")
+		if res := run(t, srv.URL, "", "blueprint", "export", importSource, "--out", out); res.code != 0 {
+			t.Fatalf("export: exit = %d; stderr=%s", res.code, res.stderr)
+		}
+		var exported map[string]json.RawMessage
+		if data, err := os.ReadFile(out); err != nil || json.Unmarshal(data, &exported) != nil {
+			t.Fatalf("the export is not JSON: %v", err)
+		}
+		if got := string(exported["kickoff_title"]); got != want || len(exported) < 10 || len(exported["steps"]) == 0 {
+			t.Errorf("kickoff_title = %s, want %s, and everything else kept: %d keys", got, want, len(exported))
+		}
 	}
 }

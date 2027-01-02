@@ -78,6 +78,8 @@ type importAPI struct {
 
 	blueprints    map[string]bool   // other blueprints of the org, which a step can launch
 	lists         map[string][]int  // the org's lists, with the IDs of their columns
+	privateLists  map[string]bool   // those of them that only an administrator sees
+	role          string            // the signed-in member's role, "admin" until a test changes it
 	systemLists   map[string]bool   // its two lists of members and guests, which GET lists/{id} does not show
 	refusedGuests map[string]string // email -> what the API says when it refuses it for a reason of its own
 	published     []string          // the blueprints that were published
@@ -110,7 +112,7 @@ func newImportAPI(t *testing.T) (*importAPI, *httptest.Server) {
 	t.Helper()
 	api := &importAPI{templates: map[string]*fakeTemplate{}, stepOwner: map[string]string{}, members: map[string]bool{}, groups: map[string]bool{},
 		tags: map[string]string{}, lookups: map[string]int{}, lookupQuery: map[string]string{},
-		blueprints: map[string]bool{}, lists: map[string][]int{}, systemLists: map[string]bool{}, refusedGuests: map[string]string{}}
+		blueprints: map[string]bool{}, lists: map[string][]int{}, systemLists: map[string]bool{}, refusedGuests: map[string]string{}, role: "admin"}
 	if err := json.Unmarshal(readFixture(t, "blueprint-export-milestone.json"), &api.source); err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +150,11 @@ func (a *importAPI) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && parts[0] == "lists":
 		if a.lookup(w, r, "lists") {
 			a.getList(w, parts[1:])
+		}
+		return
+	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "me":
+		if a.lookup(w, r, "me") {
+			writeJSON(w, 200, `{"data":{"id":1,"role":"`+a.role+`"}}`)
 		}
 		return
 	case r.Method == http.MethodPut && len(parts) == 3 && parts[0] == "checklists" && parts[2] == "publish":
@@ -232,7 +239,7 @@ func (a *importAPI) getList(w http.ResponseWriter, parts []string) {
 			}
 		}
 	}
-	if columns, ok := a.lists[parts[0]]; ok && len(parts) == 1 {
+	if columns, ok := a.lists[parts[0]]; ok && len(parts) == 1 && (a.role == "admin" || !a.privateLists[parts[0]]) {
 		list := map[string]any{"id": json.Number(parts[0]), "title": "Countries", "columns": []any{}}
 		for _, id := range columns {
 			list["columns"] = append(list["columns"].([]any), map[string]any{"id": id, "title": "Column"})

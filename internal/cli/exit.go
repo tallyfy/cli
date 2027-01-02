@@ -110,7 +110,8 @@ func exitCodeFor(err error) int {
 		return ExitHookBlocked
 	}
 	var bp *BulkPartialError
-	if errors.As(err, &bp) {
+	var np *importNotPublishedError
+	if errors.As(err, &bp) || errors.As(err, &np) {
 		return ExitBulkPartial
 	}
 	var na *NotApprovedError

@@ -78,6 +78,13 @@ func (c *Client) Me(ctx context.Context) (*Me, error) {
 	return me, err
 }
 
+// IsAdmin reports whether the signed-in member is an administrator of org.
+// GET /organizations/{org}/me
+func (c *Client) IsAdmin(ctx context.Context, org string) (bool, error) {
+	me, _, err := doItem[User](ctx, c, http.MethodGet, orgPath(org, "me"), nil, nil)
+	return err == nil && me.Role == "admin", err
+}
+
 // MyOrganizations lists organizations the user belongs to.
 // GET /me/organizations
 func (c *Client) MyOrganizations(ctx context.Context, o ListOptions) ([]Organization, *Pagination, error) {

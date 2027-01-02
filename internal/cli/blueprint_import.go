@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -89,6 +90,17 @@ func (e *importIncompleteError) Error() string {
 }
 
 func (e *importIncompleteError) Unwrap() error { return e.err }
+
+// importNotPublishedError reports an import that made the whole blueprint and could
+// not publish it, so the work is only partly done (exit 9).
+type importNotPublishedError struct {
+	blueprintID string
+	err         error
+}
+
+func (e *importNotPublishedError) Error() string {
+	return fmt.Sprintf("the new blueprint is a draft, because it could not be published: %v. It cannot be launched before: tallyfy blueprint publish %s", e.err, e.blueprintID)
+}
 
 // parseImportPlan turns an exported blueprint into the template create body
 // plus the milestones and steps to create after it. Anything malformed is a
@@ -523,7 +535,6 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 	if len(refused) > 0 {
 		ctx.warnf("the API did not take a step with these %d guest(s), so the import leaves them off: %s", len(refused), strings.Join(refused, ", "))
 	}
-	publishImported(cctx, ctx, org, b.ID, plan)
 	return res, nil
 }
 
@@ -538,25 +549,28 @@ func (p *importPlan) readVersions(obj map[string]json.RawMessage) {
 }
 
 // publishImported publishes the new blueprint when the original was published. No
-// process can be launched from a draft, so a blueprint that stays one gets a
-// warning with the command. A dry run says so too, with id as a stand-in.
-func publishImported(cctx context.Context, ctx *Context, org, id string, plan *importPlan) {
-	switch {
-	case plan.draft:
+// process can be launched from a draft, so a blueprint that stays one like the
+// original gets a warning with the command. A dry run says so too, with id as a
+// stand-in.
+func publishImported(cctx context.Context, ctx *Context, org, id string, plan *importPlan) error {
+	if plan.draft {
 		ctx.warnf("the new blueprint is a draft, like the original, so it cannot be launched before: tallyfy blueprint publish %s", id)
-	case plan.published:
-		err := ctx.CheckPermission("Blueprint", "publish")
-		if err == nil && ctx.DryRun {
-			ctx.DryRunf("then publish the new blueprint, because the original was published (PUT /organizations/%s/checklists/%s/publish)", org, id)
-			return
-		}
-		if err == nil {
-			err = ctx.API.PublishBlueprint(cctx, org, id)
-		}
-		if err != nil {
-			ctx.warnf("the new blueprint is a draft, because it could not be published: %v. It cannot be launched before: tallyfy blueprint publish %s", err, id)
-		}
 	}
+	if !plan.published {
+		return nil
+	}
+	err := ctx.CheckPermission("Blueprint", "publish")
+	if err == nil && ctx.DryRun {
+		ctx.DryRunf("then publish the new blueprint, because the original was published (PUT /organizations/%s/checklists/%s/publish)", org, id)
+		return nil
+	}
+	if err == nil {
+		err = ctx.API.PublishBlueprint(cctx, org, id)
+	}
+	if err != nil {
+		return &importNotPublishedError{blueprintID: id, err: err}
+	}
+	return nil
 }
 
 // refusedGuest is a guest that the API did not take on a step, with what it said.
@@ -687,9 +701,29 @@ func isNumeric(s string) bool {
 	return true
 }
 
-// exportOrgField is the key `blueprint export` adds to record the org a file
-// came from, so an import can tell a same-org import from a cross-org one.
+// exportOrgField is the key `blueprint export` adds to record the org a file came
+// from. An import checks every file against its own org, and names this one in its
+// messages.
 const exportOrgField = "exported_from_org"
+
+// withoutKey removes a key from an exported blueprint that has another key before it,
+// and keeps the order of the others.
+func withoutKey(raw json.RawMessage, name string) json.RawMessage {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	_, _ = dec.Token() // the opening brace
+	for dec.More() {
+		start := dec.InputOffset()
+		key, _ := dec.Token()
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			break
+		}
+		if key == name {
+			return slices.Concat(raw[:start], raw[dec.InputOffset():])
+		}
+	}
+	return raw
+}
 
 // withFirstKey adds a key before the others of an exported blueprint, keeping the
 // API's own key order for everything after it.

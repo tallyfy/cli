@@ -164,7 +164,7 @@ func (p *importPlan) live() []string {
 		names = append(names, "the blueprint's webhook address")
 	}
 	for i, s := range p.steps {
-		if idKey(s.body["webhook"]) != "" {
+		if idKey(s.body["webhook"]) != "" || idKey(s.body["webhook_step_url"]) != "" {
 			names = append(names, fmt.Sprintf("the webhook address of step %d (%q)", i+1, s.title))
 		}
 	}
@@ -186,7 +186,7 @@ func privateData(raw json.RawMessage) string {
 	objects(bp, func(o map[string]any) {
 		emails, _ := o["guests"].([]any)
 		guests += len(emails)
-		for _, key := range []string{"webhook", "webhook_url"} {
+		for _, key := range []string{"webhook", "webhook_url", "webhook_step_url"} {
 			if address, _ := o[key].(string); address != "" {
 				webhooks++
 			}
