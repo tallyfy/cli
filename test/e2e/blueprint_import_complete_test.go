@@ -159,13 +159,9 @@ func TestBlueprintImportKeepsTheKickoffTexts(t *testing.T) {
 }
 
 // An import says what it takes from the file without a check: a kick-off title that an
-// older file may hold as a copy of an earlier title, and the member who shares the
-// public kick-off form. It sends both as the file has them.
+// older file may hold as a copy of an earlier title. It sends it as the file has it.
 func TestBlueprintImportNamesWhatToCheck(t *testing.T) {
-	const (
-		titles = `warning: the kick-off form gets the title "Onboarding", and the blueprint gets "Onboarding 2027".`
-		sharer = "warning: the file names user 456 as the member who shares the public kick-off form, and the import does not check that this is a member of org org_test."
-	)
+	const titles = `warning: the kick-off form gets the title "Onboarding", and the blueprint gets "Onboarding 2027".`
 	retitled := func(bp map[string]any, _ []map[string]any) {
 		bp["title"], bp["kickoff_title"] = "Onboarding 2027", "Onboarding"
 	}
@@ -184,7 +180,6 @@ func TestBlueprintImportNamesWhatToCheck(t *testing.T) {
 			retitled(bp, steps)
 			delete(bp, "id")
 		}, nil},
-		{"a sharing member", func(bp map[string]any, _ []map[string]any) { bp["kickoff_sharing_user_id"] = 456 }, []string{sharer}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := importFile(t, "org_source", tc.edit)
@@ -210,10 +205,8 @@ func TestBlueprintImportNamesWhatToCheck(t *testing.T) {
 			if err != nil || json.Unmarshal(data, &file) != nil {
 				t.Fatalf("read %s: %v", path, err)
 			}
-			for _, key := range []string{"kickoff_title", "kickoff_sharing_user_id"} {
-				if got := templateField(t, api, id, key); got != string(file[key]) {
-					t.Errorf("%s = %s, want %s as in the file", key, got, file[key])
-				}
+			if got := templateField(t, api, id, "kickoff_title"); got != string(file["kickoff_title"]) {
+				t.Errorf("kickoff_title = %s, want %s as in the file", got, file["kickoff_title"])
 			}
 		})
 	}

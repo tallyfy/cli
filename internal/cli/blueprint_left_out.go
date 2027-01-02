@@ -118,14 +118,11 @@ func (p *importPlan) leftOut(org string) []string {
 
 // toCheck returns one line for each thing that the import takes from the file as it
 // is, and that may not be right for the new blueprint.
-func (p *importPlan) toCheck(org string) []string {
+func (p *importPlan) toCheck() []string {
 	var lines []string
 	title, formTitle := idKey(p.template["title"]), idKey(p.template["kickoff_title"])
 	if p.exported && p.notInFile == nil && formTitle != "" && formTitle != title {
 		lines = append(lines, fmt.Sprintf("the kick-off form gets the title %q, and the blueprint gets %q. This file has no count of what it leaves out. Files from version 0.1.6 or earlier have none, and they can hold an old copy of the blueprint's title there. When the form should have the title of the blueprint, take kickoff_title out of the file", formTitle, title))
-	}
-	if user := idKey(p.template["kickoff_sharing_user_id"]); user != "" {
-		lines = append(lines, fmt.Sprintf("the file names user %s as the member who shares the public kick-off form, and the import does not check that this is a member of org %s. When it is not, the form runs as the owner of the new blueprint, so choose the member in Tallyfy", user, org))
 	}
 	return lines
 }
@@ -168,14 +165,16 @@ func (p *importPlan) readLeftOut(data []byte) {
 	p.notInFile = counted.NotInExport
 }
 
+// on reports whether the file has this setting of the blueprint switched on.
+func (p *importPlan) on(key string) bool {
+	var yes bool
+	return json.Unmarshal(p.template[key], &yes) == nil && yes
+}
+
 // live names the settings in the file that work from the moment the import makes
 // the new blueprint. It never shows a webhook address, which can carry a secret.
 func (p *importPlan) live() []string {
 	var names []string
-	on := func(key string) bool {
-		var yes bool
-		return json.Unmarshal(p.template[key], &yes) == nil && yes
-	}
 	if idKey(p.template["webhook"]) != "" {
 		names = append(names, "the blueprint's webhook address")
 	}
@@ -184,10 +183,10 @@ func (p *importPlan) live() []string {
 			names = append(names, fmt.Sprintf("the webhook address of step %d (%q)", i+1, s.title))
 		}
 	}
-	if on("is_public") {
+	if p.on("is_public") {
 		names = append(names, "the public library switch")
 	}
-	if on("is_public_kickoff") {
+	if p.on("is_public_kickoff") {
 		names = append(names, "the public kick-off form switch")
 	}
 	return names

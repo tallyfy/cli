@@ -406,16 +406,19 @@ org, also when the file comes from that same org. It stops with exit code 7 when
 step launches another blueprint that the org does not have, or a form field uses a
 list, or a column of it, that the org does not have. Only an administrator sees every
 list of an org. For anybody else a list that they cannot see gets a warning, and the
-API refuses the field when the org does not have the list. The import does not check a
-kick-off form that the blueprint borrows from another one, a default folder for its
-processes, or the member who shares its public kick-off form. A warning names that
-member.
+API refuses the field when the org does not have the list.
 
 It leaves off these when the org would refuse them, with one warning for each kind
 naming every one it left off:
   - users and groups assigned to the blueprint or to a step that are not
     members or groups of that org
   - the blueprint's default tag, when that org does not have it
+  - the member who shares its public kick-off form, when they are not a member of
+    that org. Choose another one in Tallyfy, because a public form needs one
+  - the blueprint's default folder and a kick-off form it borrows from another
+    blueprint, when the file comes from another org or does not name its org
+  - the setting that asks for a tag or a folder at every launch (tag_process,
+    folderize_process), together with the default tag or the default folder
   - step guests whose email belongs to a member of that org, or is at a
     company domain of that org while it has single sign-on turned on
 A guest that the API refuses for another reason is left off when its step is
@@ -455,7 +458,7 @@ command that publishes it. When the original was a draft, a warning names it.`,
 			if err := ctx.Guard("Blueprint", "import", hooks.PreImport, evtPayload); err != nil {
 				return err
 			}
-			for _, line := range append(plan.leftOut(org), plan.toCheck(org)...) {
+			for _, line := range append(plan.leftOut(org), plan.toCheck()...) {
 				ctx.warnf("%s", line)
 			}
 			if live := plan.live(); len(live) > 0 {
@@ -473,7 +476,7 @@ command that publishes it. When the original was a draft, a warning names it.`,
 				if n := plan.needs(); n.any() {
 					ctx.DryRunf("first check that org %s has %s, and stop when one is missing", org, output.Printable(n.describe()))
 				}
-				if c := plan.checks(); c.needed() {
+				if c := plan.checks(org); c.needed() {
 					ctx.DryRunf("first check the %s against org %s (%s), and leave off what org %s would refuse", c.describe(), org, output.Printable(plan.sourceDescription()), org)
 				}
 				if len(plan.stripped) == 0 {
