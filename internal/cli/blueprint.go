@@ -20,9 +20,8 @@ import (
 // snapshot round-trips cleanly into any organization (workflows-as-code).
 var blueprintImportStripFields = []string{
 	"id", "owner_id", "created_by", "alias", "steps_count",
-	"industry_tags", "topic_tags", "folder_id", "kickoff_title",
-	"kickoff_description", "started_processes", "created_at",
-	"last_updated", "archived_at",
+	"industry_tags", "topic_tags", "folder_id", "started_processes",
+	"created_at", "last_updated", "archived_at",
 }
 
 func init() {
@@ -316,8 +315,18 @@ func blueprintExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export <id>",
 		Short: "Export a blueprint to JSON (git-committable)",
-		Long:  "Fetch a blueprint with its steps, milestones and automated actions and write the raw JSON to stdout, or to --out, with \"exported_from_org\" added as the first key. This is the form consumed by `blueprint import`.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Fetch a blueprint with its steps, milestones and automated actions and write the
+JSON to stdout, or to --out. ` + "`tallyfy blueprint import`" + ` reads this form.
+
+Two keys come before the API's own:
+  exported_from_org  the org the file comes from
+  not_in_export      how many job titles, tags, default watchers, attached files
+                     and limits on access the blueprint has. The file does not
+                     hold them, so an import can only say that they are missing.
+
+The file can hold email addresses of guests and webhook addresses. The command
+says so when it does, because such a file should not go into a public place.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, org, err := blueprintContext(cmd)
 			if err != nil {
@@ -334,9 +343,17 @@ func blueprintExportCmd() *cobra.Command {
 				return err
 			}
 			out, _ := cmd.Flags().GetString("out")
+			if n, err := readNotInExport(cmd.Context(), ctx, org, id); err != nil {
+				ctx.warnf("could not count what the file leaves out, such as job titles and tags: %v", err)
+			} else {
+				raw = withFirstKey(raw, notInExportField, n)
+			}
+			if private := privateData(raw); private != "" {
+				ctx.warnf("the file holds %s, so keep it private", private)
+			}
 			// Record the source org, so an import can tell whether the step
 			// assignees belong to the org it imports into.
-			return l6WritePrettyJSON(withExportOrg(raw, org), out)
+			return l6WritePrettyJSON(withFirstKey(raw, exportOrgField, org), out)
 		},
 	}
 	cmd.Flags().String("out", "", "write to this file instead of stdout")
@@ -350,10 +367,10 @@ func blueprintImportCmd() *cobra.Command {
 		Long: `Create a blueprint from a JSON file produced by "blueprint export" ("-" reads stdin).
 
 Server-managed fields (id, owner_id, created_by, alias, steps_count,
-industry_tags, topic_tags, folder_id, kickoff_title, kickoff_description,
-started_processes, created_at, last_updated, archived_at) are stripped before
-POST so the snapshot re-creates cleanly. Combine with --org to promote a
-blueprint into another organization (workflows-as-code).
+industry_tags, topic_tags, folder_id, started_processes, created_at,
+last_updated, archived_at) are stripped before POST so the snapshot re-creates
+cleanly. Combine with --org to promote a blueprint into another organization
+(workflows-as-code).
 
 The API's template create takes no steps, so the import creates the template
 with its kick-off fields, saves the blueprint's own users and groups with a
@@ -362,21 +379,35 @@ its milestones, then each step in the file's order with its form fields,
 puts each step back under its milestone, and re-points any deadline that
 counts from another step at the new copy of that step. If a request fails
 part way, the error names the blueprint that was created so you can delete it.
-Automations are not re-created yet; the import warns when the file has any.
 
-When the file was exported from the org you import into, everything is kept
-as exported. Otherwise the import checks the file against that org before it
-creates anything, and leaves off what the org would refuse, with one warning
-for each kind naming every one it left off:
+Variables in the texts, and the form fields in the text of a document, point at
+the new fields after the import. The text of a form field is set when the field
+is made and cannot be changed later. When it names a field that is made after it,
+a warning names that place.
+
+Before it creates anything, the import checks the file against the org, also when
+the file comes from that same org. It stops with exit code 7 when a step launches
+a blueprint that the org does not have, or a form field uses a list that it does
+not have. It leaves off what the org would refuse, with one warning for each kind
+naming every one it left off:
   - users and groups assigned to the blueprint or to a step that are not
     members or groups of that org
   - the blueprint's default tag, when that org does not have it
   - step guests whose email belongs to a member of that org, or is at a
     company domain of that org while it has single sign-on turned on
-So a promotion into another org does not stop part way on any of these. Two
-rare cases are not visible to the import and can still stop it at a step: a
-guest email that belongs to a bot user, and one whose membership row in that
-org was deleted.`,
+A guest that the API refuses for another reason is left off when its step is
+made, and a warning gives the reason.
+
+The import also warns about
+  - what the original had and the new blueprint does not: automations, job titles,
+    tags, default watchers, attached files, custom field values, a choice of
+    webhook events, its folder, and limits on who can use it
+  - settings that work from the moment of the import: webhook addresses, the
+    public library and the public kick-off form
+
+When the original was published, the import publishes the new blueprint too. That
+needs the permission Blueprint(publish). When it stays a draft, a warning names the
+command that publishes it, because a draft cannot be launched.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, org, err := blueprintContext(cmd)
@@ -395,8 +426,11 @@ org was deleted.`,
 			if err := ctx.Guard("Blueprint", "import", hooks.PreImport, evtPayload); err != nil {
 				return err
 			}
-			if plan.automations > 0 {
-				ctx.Infof("warning: the file has %d automation(s), and import does not re-create automations yet, so add them again in Tallyfy\n", plan.automations)
+			for _, line := range plan.leftOut(org) {
+				ctx.warnf("%s", line)
+			}
+			if live := plan.live(); len(live) > 0 {
+				ctx.warnf("these settings work in org %s right after the import: %s. Take out of the file what should not", org, strings.Join(live, ", "))
 			}
 			if ctx.DryRun {
 				ctx.DryRunf("POST /organizations/%s/checklists (import from %s)", org, args[0])
@@ -405,7 +439,10 @@ org was deleted.`,
 				}
 				ctx.DryRunf("then %d milestone(s) (POST /organizations/%s/stages) and %d step(s) in order (POST /organizations/%s/checklists/{new id}/steps)",
 					len(plan.milestones), org, len(plan.steps), org)
-				if c := plan.checks(org); c.needed() {
+				if n := plan.needs(); n.any() {
+					ctx.DryRunf("first check that org %s has %s, and stop when one is missing", org, output.Printable(n.describe()))
+				}
+				if c := plan.checks(); c.needed() {
 					ctx.DryRunf("first check the %s against org %s (%s), and leave off what org %s would refuse", c.describe(), org, output.Printable(plan.sourceDescription()), org)
 				}
 				if len(plan.stripped) == 0 {

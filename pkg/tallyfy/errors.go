@@ -61,6 +61,13 @@ func (e *APIError) RefusedField(field string) bool {
 	return refused
 }
 
+// Refusals returns what the API said about a field it refused.
+func (e *APIError) Refusals(field string) []string {
+	var said []string
+	_ = json.Unmarshal(e.refused[field], &said)
+	return said
+}
+
 // RateLimitError wraps an APIError once the retry budget is exhausted.
 type RateLimitError struct {
 	*APIError

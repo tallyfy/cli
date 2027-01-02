@@ -85,6 +85,10 @@ func exitCodeFor(err error) int {
 	if errors.As(err, &ue) {
 		return ExitUsage
 	}
+	var missing *importMissingError
+	if errors.As(err, &missing) {
+		return ExitValidation
+	}
 	var nt *config.NotTrustedError
 	if errors.As(err, &nt) {
 		return ExitUsage

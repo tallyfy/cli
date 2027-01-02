@@ -74,6 +74,14 @@ type importAPI struct {
 	templateEdits    int
 	lastTemplateEdit map[string]any
 	failTemplateEdit bool
+
+	blueprints    map[string]bool   // other blueprints of the org, which a step can launch
+	lists         map[string]bool   // the org's lists
+	systemLists   map[string]bool   // its two lists of members and guests, which GET lists/{id} does not show
+	refusedGuests map[string]string // email -> what the API says when it refuses it for a reason of its own
+	published     []string          // the blueprints that were published
+	failPublish   bool
+	failWith      string // a GET of a blueprint with this include answers 500
 }
 
 type fakeTemplate struct {
@@ -100,7 +108,8 @@ type fakeStage struct {
 func newImportAPI(t *testing.T) (*importAPI, *httptest.Server) {
 	t.Helper()
 	api := &importAPI{templates: map[string]*fakeTemplate{}, stepOwner: map[string]string{}, members: map[string]bool{}, groups: map[string]bool{},
-		tags: map[string]string{}, lookups: map[string]int{}, lookupQuery: map[string]string{}}
+		tags: map[string]string{}, lookups: map[string]int{}, lookupQuery: map[string]string{},
+		blueprints: map[string]bool{}, lists: map[string]bool{}, systemLists: map[string]bool{}, refusedGuests: map[string]string{}}
 	if err := json.Unmarshal(readFixture(t, "blueprint-export-milestone.json"), &api.source); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +138,22 @@ func (a *importAPI) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, prefix), "/")
+	switch {
+	case r.Method == http.MethodPost && len(parts) == 1 && parts[0] == "check-checklists-existence":
+		if a.lookup(w, r, "blueprints") {
+			a.blueprintsExist(w, readBody(r)) // a POST that reads
+		}
+		return
+	case r.Method == http.MethodGet && parts[0] == "lists":
+		if a.lookup(w, r, "lists") {
+			a.getList(w, parts[1:])
+		}
+		return
+	case r.Method == http.MethodPut && len(parts) == 3 && parts[0] == "checklists" && parts[2] == "publish":
+		a.posts++
+		a.publish(w, parts[1])
+		return
+	}
 	var body map[string]any
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		a.posts++
@@ -178,6 +203,84 @@ func (a *importAPI) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// blueprintsExist answers which of the blueprints in the body the org has.
+func (a *importAPI) blueprintsExist(w http.ResponseWriter, body string) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if json.Unmarshal([]byte(body), &in) != nil || len(in.IDs) == 0 {
+		fail422(w, "The ids field is required.")
+		return
+	}
+	found := map[string]bool{}
+	for _, id := range in.IDs {
+		found[id] = a.blueprints[id]
+	}
+	b, _ := json.Marshal(map[string]any{"data": found})
+	writeJSON(w, 200, string(b))
+}
+
+// getList answers lists/{id} and lists/system/users or guests. The two lists the
+// API keeps itself are not found by their id, as with the API.
+func (a *importAPI) getList(w http.ResponseWriter, parts []string) {
+	if len(parts) == 2 && parts[0] == "system" {
+		for id := range a.systemLists {
+			if parts[1] == "users" {
+				writeJSON(w, 200, `{"data":{"id":`+id+`}}`)
+				return
+			}
+		}
+	}
+	if len(parts) == 1 && a.lists[parts[0]] {
+		writeJSON(w, 200, `{"data":{"id":`+parts[0]+`,"title":"Countries"}}`)
+		return
+	}
+	writeJSON(w, 404, `{"error":true,"message":"list not found"}`)
+}
+
+func (a *importAPI) publish(w http.ResponseWriter, id string) {
+	tpl, ok := a.templates[id]
+	if !ok || a.failPublish {
+		fail422(w, "publish refused by the test")
+		return
+	}
+	a.published = append(a.published, id)
+	tpl.fields["is_published_state"] = true
+	writeJSON(w, 200, `{"data":{"id":"`+id+`"}}`)
+}
+
+// refusedField is what the API answers when it does not take a value: the message
+// sits under the name of the field, and there is no message beside it.
+func refusedField(w http.ResponseWriter, field, msg string) {
+	b, _ := json.Marshal(map[string]any{"error": true, "errors": map[string]any{field: []string{msg}}})
+	writeJSON(w, 422, string(b))
+}
+
+// missingNeed mirrors the API's rules for what a step or a form field names: the
+// blueprint it launches and the list its options come from have to be in the org.
+func (a *importAPI) missingNeed(body map[string]any, fields string) (key, msg string) {
+	if launch, _ := body["bp_to_launch"].(map[string]any); launch != nil && !a.blueprints[fmt.Sprint(launch["id"])] {
+		return "bp_to_launch.id", "The selected bp to launch.id is invalid."
+	}
+	list, _ := body[fields].([]any)
+	for _, f := range list {
+		from, _ := f.(map[string]any)["list"].(map[string]any)
+		if id := fmt.Sprint(from["id"]); from != nil && !a.lists[id] && !a.systemLists[id] {
+			return fields + ".0.list.id", "The selected " + fields + ".0.list.id is invalid."
+		}
+	}
+	return "", ""
+}
+
+// include drops from a recorded object what the API sends only when it is asked.
+func include(obj map[string]json.RawMessage, with []string, prefix string, names ...string) {
+	for _, name := range names {
+		if !has(with, prefix+name) {
+			delete(obj, name)
+		}
+	}
+}
+
 func has(list []string, v string) bool {
 	for _, s := range list {
 		if s == v {
@@ -193,12 +296,20 @@ func (a *importAPI) getTemplate(w http.ResponseWriter, id string, with []string)
 		for k, v := range a.source {
 			out[k] = v
 		}
-		// Includes appear only when asked for, as with Fractal.
-		if !has(with, "steps") {
-			delete(out, "steps")
+		if a.failWith != "" && has(with, a.failWith) {
+			writeJSON(w, 500, `{"error":true,"message":"lookup failed on purpose"}`)
+			return
 		}
-		if !has(with, "stages") {
-			delete(out, "stages")
+		// Includes appear only when asked for, as with Fractal.
+		include(out, with, "", "steps", "stages", "tags", "permissions", "member_watchers", "guest_watchers", "assets")
+		var steps struct {
+			Data []map[string]json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(out["steps"], &steps) == nil {
+			for _, s := range steps.Data {
+				include(s, with, "steps.", "roles", "tags", "assets")
+			}
+			out["steps"], _ = json.Marshal(steps)
 		}
 		b, _ := json.Marshal(map[string]any{"data": out})
 		writeJSON(w, 200, string(b))
@@ -351,6 +462,10 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 			return
 		}
 	}
+	if key, msg := a.missingNeed(body, "prerun"); msg != "" {
+		refusedField(w, key, msg)
+		return
+	}
 	a.nextTemplate++
 	tpl := &fakeTemplate{id: fmt.Sprintf("bp_imp_%d", a.nextTemplate), fields: map[string]any{}}
 	for k, v := range body {
@@ -369,7 +484,8 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 				continue
 			}
 			a.nextCapture++
-			pm["id"], pm["checklist_id"] = fmt.Sprintf("ko_%d", a.nextCapture), tpl.id
+			pm["id"], pm["checklist_id"] = fmt.Sprintf("ko%d", a.nextCapture), tpl.id
+			pm["alias"] = fmt.Sprintf("new-%d", a.nextCapture)
 			kept = append(kept, pm)
 		}
 	}
@@ -379,8 +495,11 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 	// so the new template reads back with empty lists (measured on staging
 	// 2026-10-29, tallyfy/work-queue#4436).
 	tpl.fields["users"], tpl.fields["groups"] = []any{}, []any{}
+	// A new blueprint that keeps draft and published versions starts as a draft,
+	// whatever the body says.
+	tpl.fields["is_published_state"] = false
 	a.templates[tpl.id] = tpl
-	b, _ := json.Marshal(map[string]any{"data": map[string]any{"id": tpl.id, "title": body["title"], "status": "started", "steps_count": 0}})
+	b, _ := json.Marshal(map[string]any{"data": map[string]any{"id": tpl.id, "title": body["title"], "status": "started", "steps_count": 0, "prerun": kept}})
 	writeJSON(w, 201, string(b))
 }
 
@@ -479,10 +598,18 @@ func (a *importAPI) createStep(w http.ResponseWriter, tplID string, body map[str
 	}
 	guests, _ := body["guests"].([]any)
 	for _, g := range guests {
-		if msg := a.guestRefusal(fmt.Sprint(g)); msg != "" {
-			fail422(w, msg)
+		msg := a.guestRefusal(fmt.Sprint(g))
+		if msg == "" {
+			msg = a.refusedGuests[strings.ToLower(fmt.Sprint(g))]
+		}
+		if msg != "" {
+			refusedField(w, "guests", msg)
 			return
 		}
+	}
+	if key, msg := a.missingNeed(body, "captures"); msg != "" {
+		refusedField(w, key, msg)
+		return
 	}
 	// Measured on staging 2026-10-24: a present null answers 422 for these
 	// typed fields, while the nullable send_chromeless answers 201.
@@ -508,7 +635,8 @@ func (a *importAPI) createStep(w http.ResponseWriter, tplID string, body map[str
 				continue // an id that is not already on this step is skipped
 			}
 			a.nextCapture++
-			cm["id"] = fmt.Sprintf("cap_%d", a.nextCapture)
+			cm["id"] = fmt.Sprintf("cap%d", a.nextCapture)
+			cm["alias"] = fmt.Sprintf("new-%d", a.nextCapture)
 			cm["position"] = float64(len(s.captures) + 1)
 			s.captures = append(s.captures, cm)
 		}
@@ -591,6 +719,9 @@ func (a *importAPI) updateStep(w http.ResponseWriter, tplID, stepID string, body
 			return
 		}
 		s.deadline = m
+	}
+	for k, v := range body { // the edit is partial, like the template's
+		s.body[k] = v
 	}
 	b, _ := json.Marshal(map[string]any{"data": a.renderStep(tpl, s, 0)})
 	writeJSON(w, 200, string(b))
@@ -1062,7 +1193,7 @@ func setMembers(api *importAPI, users []string, groups []string) {
 	}
 }
 
-// Same org: every assignee is kept, and the import does not look up members.
+// Same org: every assignee that is still a member is kept.
 func TestBlueprintImportSameOrgKeepsAssignees(t *testing.T) {
 	api, srv := newImportAPI(t)
 	setMembers(api, []string{"123", "456"}, []string{"grp_source_1"})
@@ -1076,8 +1207,8 @@ func TestBlueprintImportSameOrgKeepsAssignees(t *testing.T) {
 	if got := stepAssignees(t, api, importedID(t, res.stdout)); !reflect.DeepEqual(got, want) {
 		t.Errorf("assignees = %q\nwant every one kept %q", got, want)
 	}
-	if api.memberLookups != 0 {
-		t.Errorf("member lookups = %d, want 0 for a same-org import", api.memberLookups)
+	if api.memberLookups != 2 {
+		t.Errorf("member lookups = %d, want 2 (users and groups)", api.memberLookups)
 	}
 	if strings.Contains(res.stderr, "leaves off") {
 		t.Errorf("a same-org import should not warn about assignees:\n%s", res.stderr)
@@ -1439,8 +1570,9 @@ func TestBlueprintImportOtherOrgGuests(t *testing.T) {
 	}
 }
 
-// Into the org the file came from, the blueprint's users, groups and default
-// tag and the step guests are kept as exported, and nothing is looked up.
+// Into the org the file came from, the blueprint's users, groups and default tag
+// and the step guests are kept as exported while the org still has them. Its
+// default folder and its borrowed kick-off form belong to that org too.
 func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	api, srv := newImportAPI(t)
 	configure(api, func(a *importAPI) {
@@ -1451,6 +1583,8 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 		bp["users"] = []any{123, 456}
 		bp["groups"] = []any{"grp_source_1"}
 		bp["default_tag"] = "tag_source_1"
+		bp["default_folder"] = "folder_1"
+		bp["ko_form_blueprint_id"] = "form_1"
 		steps[0]["guests"] = []any{"outsider@elsewhere.example"}
 	})
 	res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
@@ -1460,7 +1594,8 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	id := importedID(t, res.stdout)
-	for key, want := range map[string]string{"users": "[123,456]", "groups": `["grp_source_1"]`, "default_tag": `"tag_source_1"`} {
+	for key, want := range map[string]string{"users": "[123,456]", "groups": `["grp_source_1"]`, "default_tag": `"tag_source_1"`,
+		"default_folder": `"folder_1"`, "ko_form_blueprint_id": `"form_1"`} {
 		if got := templateField(t, api, id, key); got != want {
 			t.Errorf("blueprint %s = %s, want %s", key, got, want)
 		}
@@ -1468,8 +1603,8 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	if got := stepGuests(t, api, id); got[0] != "[outsider@elsewhere.example]" {
 		t.Errorf("step 1 guests = %s, want the exported guest", got[0])
 	}
-	if n := totalLookups(api); n != 0 {
-		t.Errorf("lookups = %v, want none for a same-org import", api.lookups)
+	if want := map[string]int{"users": 1, "groups": 1, "tags": 1, "org": 1}; !reflect.DeepEqual(api.lookups, want) {
+		t.Errorf("lookups = %v, want %v", api.lookups, want)
 	}
 	if strings.Contains(res.stderr, "leaves off") {
 		t.Errorf("a same-org import should leave nothing off:\n%s", res.stderr)
@@ -1599,16 +1734,13 @@ func TestBlueprintImportDryRunSaysWhatItChecks(t *testing.T) {
 	}{
 		{"another org", cross, "[dry-run] first check the assigned users and groups, default tag and step guests against org org_test (the file was exported from org org_source), and leave off what org org_test would refuse"},
 		{"an older file", assigneesFixture(t, ""), "[dry-run] first check the assigned users and groups against org org_test (the file does not say which org it was exported from), and leave off what org org_test would refuse"},
-		{"the same org", assigneesFixture(t, "org_test"), ""},
+		{"the same org", assigneesFixture(t, "org_test"), "[dry-run] first check the assigned users and groups against org org_test (the file was exported from org org_test), and leave off what org org_test would refuse"},
 	} {
 		res := run(t, srv.URL, "", "blueprint", "import", tc.path, "--dry-run")
 		if res.code != 0 {
 			t.Fatalf("%s: exit = %d, want 0; stderr=%s", tc.name, res.code, res.stderr)
 		}
-		if tc.want == "" && strings.Contains(res.stdout, "first check") {
-			t.Errorf("%s: dry run should check nothing:\n%s", tc.name, res.stdout)
-		}
-		if tc.want != "" && !strings.Contains(res.stdout, tc.want+"\n") {
+		if !strings.Contains(res.stdout, tc.want+"\n") {
 			t.Errorf("%s: dry run missing\n%s\ngot:\n%s", tc.name, tc.want, res.stdout)
 		}
 	}

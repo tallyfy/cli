@@ -170,6 +170,54 @@ func (c *Client) PublishBlueprint(ctx context.Context, org, id string) error {
 	return err
 }
 
+// BlueprintsExist reports for each template id whether org has it. It reads only,
+// although it is a POST.
+// POST /organizations/{org}/check-checklists-existence with {"ids": [...]}
+func (c *Client) BlueprintsExist(ctx context.Context, org string, ids []string) (map[string]bool, error) {
+	body := struct {
+		IDs []string `json:"ids"`
+	}{IDs: ids}
+	data, err := doData(ctx, c, http.MethodPost, orgPath(org, "check-checklists-existence"), nil, body)
+	if err != nil {
+		return nil, err
+	}
+	var found map[string]bool
+	if err := json.Unmarshal(data, &found); err != nil {
+		return nil, fmt.Errorf("decode which blueprints org %s has: %w", org, err)
+	}
+	return found, nil
+}
+
+// ListExists reports whether org has a list that form fields can take their options
+// from and that the signed-in member can see. The org's own lists of members and
+// guests are not found by their id, so they are read from their own routes.
+// GET /organizations/{org}/lists/{id}
+func (c *Client) ListExists(ctx context.Context, org, id string) (bool, error) {
+	_, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", id), url.Values{"without_rows": {"1"}}, nil)
+	if err == nil {
+		return true, nil
+	}
+	if CategoryOf(err) != CategoryNotFound {
+		return false, err
+	}
+	for _, own := range []string{"users", "guests"} {
+		data, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", "system", own), url.Values{"fields": {"id"}}, nil)
+		if CategoryOf(err) == CategoryNotFound {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		var list struct {
+			ID json.Number `json:"id"`
+		}
+		if json.Unmarshal(data, &list) == nil && list.ID.String() == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // GetBlueprintSteps returns every step of a template as one raw JSON array,
 // in the API's order (position).
 // GET /organizations/{org}/checklists/{id}/steps
