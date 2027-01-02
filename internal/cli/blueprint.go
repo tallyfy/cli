@@ -417,6 +417,8 @@ naming every one it left off:
     that org. Choose another one in Tallyfy, because a public form needs one
   - the blueprint's default folder and a kick-off form it borrows from another
     blueprint, when the file comes from another org or does not name its org
+  - the setting that asks for a tag or a folder at every launch (tag_process,
+    folderize_process), together with the default tag or the default folder
   - step guests whose email belongs to a member of that org, or is at a
     company domain of that org while it has single sign-on turned on
 A guest that the API refuses for another reason is left off when its step is

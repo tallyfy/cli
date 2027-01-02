@@ -969,8 +969,8 @@ func leaveOffRefused(ctx *Context, plan *importPlan, org string, t *targetOrg) {
 			plan.leavesOff(org), len(dropped), org, strings.Join(dropped, ", "))
 	}
 	if tag := dropMissingDefaultTag(plan, t.tags); tag != "" {
-		ctx.warnf("%s the default tag %s, which is not in org %s",
-			plan.leavesOff(org), tag, org)
+		ctx.warnf("%s the default tag %s, which is not in org %s%s",
+			plan.leavesOff(org), tag, org, dropLaunchNeed(plan, "tag_process", "tag"))
 	}
 	if dropped := dropForeignRecords(plan, org, t.users); len(dropped) > 0 {
 		ctx.warnf("%s what org %s may not have: %s",
@@ -1043,7 +1043,7 @@ func dropForeignRecords(plan *importPlan, org string, users map[string]bool) []s
 	if plan.sourceOrg != org {
 		if id := idKey(plan.template["default_folder"]); id != "" {
 			delete(plan.template, "default_folder")
-			dropped = append(dropped, "default folder "+id)
+			dropped = append(dropped, "default folder "+id+dropLaunchNeed(plan, "folderize_process", "folder"))
 		}
 		if id := idKey(plan.template["ko_form_blueprint_id"]); id != "" {
 			delete(plan.template, "ko_form_blueprint_id")
@@ -1055,6 +1055,18 @@ func dropForeignRecords(plan *importPlan, org string, users map[string]bool) []s
 		dropped = append(dropped, "kick-off sharing user "+id+" (a public kick-off form needs one, so choose a member in Tallyfy)")
 	}
 	return dropped
+}
+
+// dropLaunchNeed removes the setting that asks for a tag or a folder at every launch,
+// once the default one is gone, and returns the words for the warning. Left on, the API
+// refuses a launch that names none, and the blueprint can also keep the person who
+// launches it from naming one.
+func dropLaunchNeed(plan *importPlan, setting, kind string) string {
+	if !plan.on(setting) {
+		return ""
+	}
+	delete(plan.template, setting)
+	return fmt.Sprintf(" (and %s, which asks for a %s at every launch)", setting, kind)
 }
 
 // dropRefusedGuests removes from every step the guests the target org would

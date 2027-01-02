@@ -165,14 +165,16 @@ func (p *importPlan) readLeftOut(data []byte) {
 	p.notInFile = counted.NotInExport
 }
 
+// on reports whether the file has this setting of the blueprint switched on.
+func (p *importPlan) on(key string) bool {
+	var yes bool
+	return json.Unmarshal(p.template[key], &yes) == nil && yes
+}
+
 // live names the settings in the file that work from the moment the import makes
 // the new blueprint. It never shows a webhook address, which can carry a secret.
 func (p *importPlan) live() []string {
 	var names []string
-	on := func(key string) bool {
-		var yes bool
-		return json.Unmarshal(p.template[key], &yes) == nil && yes
-	}
 	if idKey(p.template["webhook"]) != "" {
 		names = append(names, "the blueprint's webhook address")
 	}
@@ -181,10 +183,10 @@ func (p *importPlan) live() []string {
 			names = append(names, fmt.Sprintf("the webhook address of step %d (%q)", i+1, s.title))
 		}
 	}
-	if on("is_public") {
+	if p.on("is_public") {
 		names = append(names, "the public library switch")
 	}
-	if on("is_public_kickoff") {
+	if p.on("is_public_kickoff") {
 		names = append(names, "the public kick-off form switch")
 	}
 	return names
