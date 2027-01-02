@@ -8,8 +8,12 @@ import (
 
 // Evaluate applies the deny-wins algorithm from the package doc (spec §6.5).
 func Evaluate(in Input) Result {
+	// Deny and ask rules hold a delete back by either of its names.
+	holds := func(r Rule, tok Token, org string) bool {
+		return covers(r, tok, org) || covers(r, in.Deletes, org)
+	}
 	// 1. Managed deny rules are non-overridable.
-	if r := firstMatch(in.Deny, in.Token, in.Org, true, covers); r != nil {
+	if r := firstMatch(in.Deny, in.Token, in.Org, true, holds); r != nil {
 		return Result{
 			Decision:    Deny,
 			MatchedRule: r,
@@ -24,7 +28,7 @@ func Evaluate(in Input) Result {
 		}
 	}
 	// 3. Any deny, from any scope.
-	if r := firstMatch(in.Deny, in.Token, in.Org, false, covers); r != nil {
+	if r := firstMatch(in.Deny, in.Token, in.Org, false, holds); r != nil {
 		return Result{
 			Decision:    Deny,
 			MatchedRule: r,
@@ -33,7 +37,7 @@ func Evaluate(in Input) Result {
 	}
 	// 4. A managed ask rule, unless a managed allow rule answers it. An allow rule
 	// of any other scope does not.
-	if r := firstMatch(in.AskRules, in.Token, in.Org, true, covers); r != nil && firstMatch(in.Allow, in.Token, in.Org, true, matches) == nil {
+	if r := firstMatch(in.AskRules, in.Token, in.Org, true, holds); r != nil && firstMatch(in.Allow, in.Token, in.Org, true, matches) == nil {
 		return askResult(r)
 	}
 	// 5. Any allow. When allowManagedRulesOnly is set, non-managed allow
@@ -46,7 +50,7 @@ func Evaluate(in Input) Result {
 		}
 	}
 	// 6. Any ask.
-	if r := firstMatch(in.AskRules, in.Token, in.Org, false, covers); r != nil {
+	if r := firstMatch(in.AskRules, in.Token, in.Org, false, holds); r != nil {
 		return askResult(r)
 	}
 	// 7. No rule matched: defaultMode decides ("allow"/"deny"; anything
@@ -100,7 +104,7 @@ func isReadVerb(verb string) bool { return readVerbs[verb] }
 
 // firstMatch returns a copy of the first rule that applies to tok+org,
 // optionally considering only managed-scope rules. applies is matches for allow
-// rules and covers for the others. Nil when nothing applies.
+// rules and holds for the others. Nil when nothing applies.
 func firstMatch(rules []Rule, tok Token, org string, managedOnly bool, applies func(Rule, Token, string) bool) *Rule {
 	for i := range rules {
 		if managedOnly && rules[i].Scope != config.ScopeManaged {

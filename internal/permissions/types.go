@@ -22,6 +22,8 @@
 //
 // Task(approve) and Task(reject) answer an approval task, which completes it.
 // Deny and ask rules for Task(complete) match them too. Allow rules do not.
+// Deny and ask rules for a delete also match a delete whose own token has another
+// verb, see Input.Deletes.
 //
 // THIS FILE IS THE FROZEN CONTRACT consumed by internal/cli.
 package permissions
@@ -82,7 +84,10 @@ type Result struct {
 
 // Input is everything Evaluate needs.
 type Input struct {
-	Token       Token
+	Token Token
+	// Deletes names a delete by what it deletes, such as Automation(delete) for the
+	// command with the token Blueprint(automation). It is empty for other commands.
+	Deletes     Token
 	Org         string // current org id ("" when none)
 	Allow       []Rule
 	AskRules    []Rule

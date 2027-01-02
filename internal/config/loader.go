@@ -79,7 +79,7 @@ func readLayers(o Overrides, warnings *[]string) (layers []layer, projectDir str
 
 	// 1. User scope: ~/.tallyfy/settings.json.
 	if p := userSettingsPath(); p != "" {
-		s, err := readSettingsLayer(p, false, warnings)
+		s, err := readSettingsLayer(p, ScopeUser, warnings)
 		if err != nil {
 			return nil, "", err
 		}
@@ -92,13 +92,13 @@ func readLayers(o Overrides, warnings *[]string) (layers []layer, projectDir str
 	}
 	if projectDir != "" {
 		pj := filepath.Join(projectDir, ".tallyfy", "settings.json")
-		s, err := readSettingsLayer(pj, false, warnings)
+		s, err := readSettingsLayer(pj, ScopeProject, warnings)
 		if err != nil {
 			return nil, "", err
 		}
 		add(ScopeProject, pj, s)
 		lc := filepath.Join(projectDir, ".tallyfy", "settings.local.json")
-		s, err = readSettingsLayer(lc, false, warnings)
+		s, err = readSettingsLayer(lc, ScopeLocal, warnings)
 		if err != nil {
 			return nil, "", err
 		}
@@ -112,9 +112,9 @@ func readLayers(o Overrides, warnings *[]string) (layers []layer, projectDir str
 		file := arg
 		if strings.HasPrefix(arg, "{") {
 			file = "(--settings inline)"
-			s, err = parseSettingsJSON([]byte(arg), file, true, warnings)
+			s, err = parseSettingsJSON([]byte(arg), file, ScopeFlags, warnings)
 		} else {
-			s, err = readSettingsLayer(arg, true, warnings)
+			s, err = readSettingsLayer(arg, ScopeFlags, warnings)
 		}
 		if err != nil {
 			return nil, "", err
@@ -136,10 +136,10 @@ func readLayers(o Overrides, warnings *[]string) (layers []layer, projectDir str
 		add(ScopeFlags, "(env "+EnvBaseURL+")", &Settings{BaseURL: &env})
 	}
 
-	// 5. Managed scope, always last so managed values win. Always tolerant:
-	// a broken managed file is skipped with a warning, never fatal.
+	// 5. Managed scope, always last so managed values win. A broken managed file
+	// is not fatal here, so that doctor, config and update still run.
 	for _, f := range managedSettingsFiles() {
-		s, err := readSettingsLayer(f, false, warnings)
+		s, err := readSettingsLayer(f, ScopeManaged, warnings)
 		if err != nil {
 			return nil, "", err
 		}
@@ -197,48 +197,75 @@ func merge(layers []layer, trusted bool) (*Resolved, error) {
 }
 
 // readSettingsLayer reads and tolerantly parses one settings file. A missing
-// file yields (nil, nil). With fatal == false, unreadable or syntactically
-// invalid files are skipped with a warning; with fatal == true (--settings)
-// they are errors.
-func readSettingsLayer(path string, fatal bool, warnings *[]string) (*Settings, error) {
+// file yields (nil, nil). A file that is unreadable or not JSON is an error at
+// flags scope (--settings). In every other scope it is skipped with a warning.
+func readSettingsLayer(path string, scope Scope, warnings *[]string) (*Settings, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: reads a Tallyfy settings file at a resolved config-scope path
-	if err != nil {
-		if os.IsNotExist(err) && !fatal {
-			return nil, nil
-		}
-		if fatal {
-			return nil, fmt.Errorf("--settings: %w", err)
-		}
-		*warnings = append(*warnings, fmt.Sprintf("%s: unreadable (%v); file skipped", path, err))
+	switch {
+	case err == nil:
+		return parseSettingsJSON(data, path, scope, warnings)
+	case scope == ScopeFlags:
+		return nil, fmt.Errorf("--settings: %w", err)
+	case os.IsNotExist(err):
 		return nil, nil
 	}
-	return parseSettingsJSON(data, path, fatal, warnings)
+	p := &settingsParser{file: path, scope: scope, warnings: warnings}
+	return p.skipFile(fmt.Sprintf("unreadable (%v)", err)), nil
 }
 
 // parseSettingsJSON decodes into map[string]any first, then extracts known
 // keys with type checks so a single bad entry never discards a whole file.
-func parseSettingsJSON(data []byte, file string, fatal bool, warnings *[]string) (*Settings, error) {
+func parseSettingsJSON(data []byte, file string, scope Scope, warnings *[]string) (*Settings, error) {
+	p := &settingsParser{file: file, scope: scope, warnings: warnings}
 	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
-		if fatal {
+		if scope == ScopeFlags {
 			return nil, fmt.Errorf("%s: invalid JSON: %v", file, err)
 		}
-		*warnings = append(*warnings, fmt.Sprintf("%s: invalid JSON (%v); file skipped", file, err))
-		return nil, nil
+		return p.skipFile(fmt.Sprintf("invalid JSON (%v)", err)), nil
 	}
-	p := &settingsParser{file: file, warnings: warnings}
-	return p.settings(m), nil
+	s := p.settings(m)
+	s.Unreadable = p.unreadable
+	return s, nil
 }
 
 // settingsParser extracts typed values from a decoded JSON map, stripping
 // type-mismatched entries with one warning each.
 type settingsParser struct {
-	file     string
-	warnings *[]string
+	file       string
+	scope      Scope
+	warnings   *[]string
+	unreadable []string // see Settings.Unreadable
 }
 
+// limitKeys are the keys that can limit commands in the managed settings. An allow
+// rule is not one of them, because less runs without it.
+var limitKeys = []string{
+	"permissions", "permissions.deny", "permissions.ask", "permissions.defaultMode", "permissions.allowManagedRulesOnly",
+	"auth", "auth.forceOrg",
+}
+
+// warn leaves out the value of key, or the part of it that key names, such as
+// "permissions.deny[0]".
 func (p *settingsParser) warn(key string) {
-	*p.warnings = append(*p.warnings, fmt.Sprintf("%s: invalid value for %q; entry ignored", p.file, key))
+	setting, _, _ := strings.Cut(key, "[")
+	p.leaveOut(fmt.Sprintf("invalid value for %q", key), "entry ignored", slices.Contains(limitKeys, setting))
+}
+
+// skipFile leaves out the whole file, which can hold any limit.
+func (p *settingsParser) skipFile(why string) *Settings {
+	p.leaveOut(why, "file skipped", true)
+	return &Settings{Unreadable: p.unreadable}
+}
+
+// leaveOut warns about something that cannot be read, and about what comes of it.
+func (p *settingsParser) leaveOut(what, effect string, limit bool) {
+	what = p.file + ": " + what
+	if limit && p.scope == ScopeManaged {
+		p.unreadable = append(p.unreadable, what)
+		effect = "the commands that permission rules cover stop"
+	}
+	*p.warnings = append(*p.warnings, what+"; "+effect)
 }
 
 func (p *settingsParser) str(v any, key string) *string {
@@ -373,7 +400,10 @@ func (p *settingsParser) permissions(o map[string]any) *PermissionsBlock {
 		}
 		switch k {
 		case "defaultMode":
-			b.DefaultMode = p.str(v, "permissions.defaultMode")
+			if b.DefaultMode = p.str(v, "permissions.defaultMode"); b.DefaultMode != nil && !validDefaultModes[*b.DefaultMode] {
+				p.leaveOut(fmt.Sprintf("invalid permissions.defaultMode %q (valid: allow, ask, deny)", *b.DefaultMode), "entry ignored", true)
+				b.DefaultMode = nil
+			}
 		case "allow":
 			b.Allow = p.strList(v, "permissions.allow")
 		case "ask":
@@ -517,6 +547,7 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 	if s == nil {
 		return nil
 	}
+	r.UnreadableManaged = append(r.UnreadableManaged, s.Unreadable...)
 	// managedOnly warns and reports true when key must be ignored at ly.scope.
 	managedOnly := func(key string) bool {
 		if ly.scope == ScopeManaged {
@@ -552,13 +583,8 @@ func applyLayer(r *Resolved, ly layer, tr *sourceTracker, warnings *[]string) er
 	if s.Permissions != nil {
 		pb := s.Permissions
 		if pb.DefaultMode != nil {
-			if validDefaultModes[*pb.DefaultMode] {
-				r.PermissionDefaultMode = *pb.DefaultMode
-				tr.setScalar("permissions.defaultMode", r.PermissionDefaultMode, ly.scope, ly.file)
-			} else {
-				*warnings = append(*warnings, fmt.Sprintf(
-					"%s: invalid permissions.defaultMode %q (valid: allow, ask, deny); entry ignored", ly.file, *pb.DefaultMode))
-			}
+			r.PermissionDefaultMode = *pb.DefaultMode
+			tr.setScalar("permissions.defaultMode", r.PermissionDefaultMode, ly.scope, ly.file)
 		}
 		appendRules(&r.Allow, pb.Allow, "permissions.allow", ly, tr)
 		appendRules(&r.Ask, pb.Ask, "permissions.ask", ly, tr)

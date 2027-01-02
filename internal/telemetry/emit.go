@@ -20,14 +20,15 @@ var httpClient = &http.Client{}
 const emitTimeout = 1500 * time.Millisecond
 
 // Emit sends one Event to the configured endpoint. Telemetry fires only when
-// (telemetry.enabled OR TALLYFY_TELEMETRY=1) AND telemetry.endpoint is set.
+// (telemetry.enabled OR TALLYFY_TELEMETRY=1) AND telemetry.endpoint is set. The
+// variable does not count when the managed settings decide telemetry.enabled.
 // It never returns an error and never blocks beyond the 1500ms budget: any
 // marshal, network, or HTTP failure is swallowed silently.
 func Emit(cfg *config.Resolved, ev Event) {
 	if cfg == nil {
 		return
 	}
-	enabled := cfg.TelemetryEnabled || os.Getenv(EnvEnable) == "1"
+	enabled := cfg.TelemetryEnabled || os.Getenv(EnvEnable) == "1" && cfg.ManagedFile("telemetry.enabled") == ""
 	if !enabled || cfg.TelemetryEndpoint == "" {
 		return
 	}

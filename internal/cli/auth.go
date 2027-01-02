@@ -158,7 +158,10 @@ func authStatusCmd() *cobra.Command {
 
 			source := "none"
 			identity := ""
-			if resolveErr == nil && cred != nil {
+			var failed *auth.HelperError
+			if errors.As(resolveErr, &failed) {
+				source, identity = string(auth.SourceHelper), "no token: "+credentialError(ctx.Cfg, resolveErr)
+			} else if resolveErr == nil && cred != nil {
 				source = string(cred.Source)
 				if me, verr := auth.ValidateToken(baseURL, cred.Token); verr == nil {
 					identity = fmt.Sprintf("%s (%s)", me.Email, me.ID.String())
@@ -175,4 +178,17 @@ func authStatusCmd() *cobra.Command {
 			})
 		},
 	}
+}
+
+// credentialError says why a credential source gave no token. For an
+// auth.apiKeyHelper that failed it also names the file that sets it, and what helps.
+func credentialError(cfg *config.Resolved, err error) string {
+	var failed *auth.HelperError
+	if !errors.As(err, &failed) {
+		return err.Error()
+	}
+	if file := cfg.ManagedFile("auth.apiKeyHelper"); file != "" {
+		return fmt.Sprintf("auth.%v. Your administrator sets that helper in %s, and no other token is used. Ask them to correct it", err, file)
+	}
+	return fmt.Sprintf("auth.%v. Correct that helper, or pass --api-key or set %s", err, auth.EnvToken)
 }

@@ -55,7 +55,9 @@ func (rs *requests) takeKeys() (seen, keys []string) {
 }
 
 // Every command that deletes runs the delete hooks, a delete through `tallyfy api`
-// too, and a PreDelete hook that fails stops it.
+// too, and a PreDelete hook that fails stops it. The matcher *(delete) covers each of
+// them, whatever the verb of the command's permission rule is, and so does a deny rule
+// *(delete).
 func TestEveryDeleteRunsTheDeleteHooks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the hooks are sh commands")
@@ -63,9 +65,9 @@ func TestEveryDeleteRunsTheDeleteHooks(t *testing.T) {
 	rs := newRequests(t)
 	ws := newWorkspace(t)
 	writeFile(t, ws.dir, "settings.json", `{}`)
-	hooks := func(pre string) {
-		writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"hooks":{"PreDelete":[{"command":%q}],"PostDelete":[{"command":%q}]}}`,
-			pre, "echo post >> '"+ws.log+"'"))
+	hooks := func(matcher, pre string) {
+		writeFile(t, ws.home, "settings.json", fmt.Sprintf(`{"hooks":{"PreDelete":[{"matcher":%q,"command":%q}],"PostDelete":[{"matcher":%q,"command":%q}]}}`,
+			matcher, pre, matcher, "echo post >> '"+ws.log+"'"))
 	}
 	body := filepath.Join(t.TempDir(), "body.json")
 	if err := os.WriteFile(body, []byte(`{"_method":"DELETE"}`), 0o600); err != nil {
@@ -85,22 +87,45 @@ func TestEveryDeleteRunsTheDeleteHooks(t *testing.T) {
 		{"api POST organizations/org_test/tags/tag_1 --query _method=DELETE", "api", "POST organizations/org_test/tags/tag_1"},
 		{"api POST organizations/org_test/tags/tag_1 --input " + body, "api", "POST organizations/org_test/tags/tag_1"},
 	} {
-		hooks("cat >> '" + ws.log + "'")
-		res := run(tc.args)
-		log := ws.takeLog(t)
-		wanted := fmt.Sprintf(`"event":"PreDelete","resource":%q,"id":%q,"org":"org_test"`, tc.resource, tc.id)
-		if res.code != 0 || !strings.Contains(log, wanted) || !strings.HasSuffix(log, "post\n") || len(rs.take()) != 1 {
-			t.Errorf("%s: exit = %d, hooks = %q, want 0, %s and post; stderr=%s", tc.args, res.code, log, wanted, res.stderr)
+		for _, matcher := range []string{"", "*(delete)"} {
+			hooks(matcher, "cat >> '"+ws.log+"'")
+			res := run(tc.args)
+			log := ws.takeLog(t)
+			wanted := fmt.Sprintf(`"event":"PreDelete","resource":%q,"id":%q,"org":"org_test"`, tc.resource, tc.id)
+			if res.code != 0 || !strings.Contains(log, wanted) || !strings.HasSuffix(log, "post\n") || len(rs.take()) != 1 {
+				t.Errorf("%s, matcher %q: exit = %d, hooks = %q, want 0, %s and post; stderr=%s", tc.args, matcher, res.code, log, wanted, res.stderr)
+			}
+			hooks(matcher, "echo no >&2; exit 1")
+			res = run(tc.args)
+			if seen := rs.take(); res.code != 8 || len(seen) != 0 || ws.takeLog(t) != "" {
+				t.Errorf("%s with a hook that fails, matcher %q: exit = %d, requests = %q, want 8 and none; stderr=%s", tc.args, matcher, res.code, seen, res.stderr)
+			}
+			if res = run("--dry-run " + tc.args); res.code != 0 || len(rs.take()) != 0 {
+				t.Errorf("%s as a dry run: exit = %d, want 0, no hook and no request; stderr=%s", tc.args, res.code, res.stderr)
+			}
 		}
-		hooks("echo no >&2; exit 1")
-		res = run(tc.args)
-		if seen := rs.take(); res.code != 8 || len(seen) != 0 || ws.takeLog(t) != "" {
-			t.Errorf("%s with a hook that fails: exit = %d, requests = %q, want 8 and none; stderr=%s", tc.args, res.code, seen, res.stderr)
-		}
-		if res = run("--dry-run " + tc.args); res.code != 0 || len(rs.take()) != 0 {
-			t.Errorf("%s as a dry run: exit = %d, want 0, no hook and no request; stderr=%s", tc.args, res.code, res.stderr)
+		writeFile(t, ws.home, "settings.json", `{"permissions":{"deny":["*(delete)"]}}`)
+		if res := run(tc.args); res.code != 4 || len(rs.take()) != 0 {
+			t.Errorf("%s with the deny rule *(delete): exit = %d, want 4 and no request; stderr=%s", tc.args, res.code, res.stderr)
 		}
 	}
+	for _, tc := range []struct {
+		matcher, args string
+		runs          bool
+	}{
+		{"Blueprint(automation)", "blueprint automation delete bp_1 aa_1", true},
+		{"Blueprint(delete)", "blueprint automation delete bp_1 aa_1", false},
+		{"Api(request)", "api DELETE organizations/org_test/tags/tag_1", true},
+		{"Tag(delete)", "blueprint delete bp_1", false},
+	} {
+		hooks(tc.matcher, "echo pre >> '"+ws.log+"'")
+		res := run(tc.args)
+		if log := ws.takeLog(t); res.code != 0 || (log == "pre\npost\n") != tc.runs || !tc.runs && log != "" {
+			t.Errorf("%s, matcher %s: exit = %d, hooks = %q, want 0 and runs = %t; stderr=%s", tc.args, tc.matcher, res.code, log, tc.runs, res.stderr)
+		}
+		rs.take()
+	}
+	hooks("*(delete)", "echo pre >> '"+ws.log+"'")
 	for _, args := range []string{"api GET organizations/org_test/tags", "api POST organizations/org_test/tags"} {
 		if res := run(args); res.code != 0 || ws.takeLog(t) != "" {
 			t.Errorf("%s: exit = %d, want 0 and no delete hook; stderr=%s", args, res.code, res.stderr)

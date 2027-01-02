@@ -27,6 +27,10 @@ func TestOrgsInPath(t *testing.T) {
 		"organizations%2Forg_b/tags":           {"org_b"},
 		"organizations/org_a/organizations/b":  {"org_a", "b"},
 		"organizations/org_a/tags/organize/me": {"org_a"},
+		"watch/token_1/org_a":                  {"org_a"},
+		"watch/token_1":                        nil,
+		"org_a/organization-assets/groups/a_1": {"org_a"},
+		"organization-assets":                  nil,
 	} {
 		got, err := orgsInPath(path)
 		if err != nil || !slices.Equal(got, want) {
@@ -35,6 +39,33 @@ func TestOrgsInPath(t *testing.T) {
 	}
 	if _, err := orgsInPath("organizations/%zz"); err == nil {
 		t.Error("a path that cannot be read has no error")
+	}
+}
+
+// A few fields of the query and of a JSON body name an org too.
+func TestOrgsInFields(t *testing.T) {
+	for _, tc := range []struct {
+		path, query, body string
+		want              []string
+	}{
+		{"me", "", "", nil},
+		{"me", "tenant=org_a", "", []string{"org_a"}},
+		{"me?tenant=org_a", "tenant=org_b", "", []string{"org_a", "org_b"}},
+		{"me", "org=org_a&organization_id=org_b", "", []string{"org_a", "org_b"}},
+		{"me", "title=org_a&tenant=", "", nil},
+		{"me", "", `{"tenant":"org_a","title":"org_b"}`, []string{"org_a"}},
+		{"me", "", `{"tenant":"org_a","TENANT":"org_b"}`, []string{"org_a"}},
+		{"me", "", `{"organization_id":7,"org":null}`, []string{"7"}},
+		{"me", "", `["tenant"]`, nil},
+		{"me", "", `tenant=org_a`, nil},
+	} {
+		query, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := orgsInFields(sentQuery(tc.path, query), []byte(tc.body)); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: names %q, want %q", tc, got, tc.want)
+		}
 	}
 }
 
@@ -57,7 +88,7 @@ func TestDeletes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := deletes(tc.method, tc.path, query, []byte(tc.body)); got != tc.want {
+		if got := deletes(tc.method, sentQuery(tc.path, query), []byte(tc.body)); got != tc.want {
 			t.Errorf("%+v: deletes = %t, want %t", tc, got, tc.want)
 		}
 	}

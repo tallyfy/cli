@@ -11,7 +11,8 @@
 // (Windows): managed-settings.json plus managed-settings.d/*.json drop-ins merged
 // alphabetically. Managed deny rules and managed-only keys cannot be overridden
 // by any other scope. Managed files parse tolerantly: an invalid entry is
-// stripped with a warning and the rest of the policy is still enforced.
+// stripped with a warning and the rest of the policy is still enforced. What can
+// limit commands and cannot be read is in Resolved.UnreadableManaged.
 //
 // THIS FILE IS THE FROZEN CONTRACT consumed by other packages. Implementation
 // lives in the sibling files of this package; do not change exported shapes
@@ -77,6 +78,10 @@ type Settings struct {
 	RequiredMaximumVersion *string  `json:"requiredMaximumVersion,omitempty"`
 	AllowedMcpServers      []string `json:"allowedMcpServers,omitempty"`
 	DeniedMcpServers       []string `json:"deniedMcpServers,omitempty"`
+
+	// Unreadable is stamped by the loader (not part of the file format), for a
+	// managed file only. See Resolved.UnreadableManaged.
+	Unreadable []string `json:"-"`
 }
 
 // PermissionsBlock holds Resource(verb) rule lists. Allow/Ask/Deny MERGE
@@ -184,6 +189,11 @@ type Resolved struct {
 	// bring into force. None of them is in the fields above. A value that managed
 	// settings overrule is not listed, because trust would not change that.
 	Held []SourceInfo
+	// UnreadableManaged names what the managed settings have that can limit
+	// commands and that cannot be read: a whole file, or a value of the wrong kind.
+	// Each text starts with the path of the file. Nobody knows what it was meant to
+	// stop, so the commands that permission rules cover stop while there is any.
+	UnreadableManaged []string
 	// Warnings collected during load (invalid managed entries, ignored keys,
 	// unreadable files). Printed to stderr by the CLI once per invocation.
 	Warnings []string
