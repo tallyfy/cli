@@ -829,6 +829,69 @@ func TestManagedDropInsMergeAlphabetically(t *testing.T) {
 	})
 }
 
+// A managed file that is a link to something that is gone cannot be read. A file that
+// is not there is no problem, and neither is such a link in your own settings.
+func TestManagedLinkToNothing(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	for name, tc := range map[string]struct {
+		link, target string // the link is in the managed folder, or is that folder
+		unreadable   bool
+	}{
+		"the file":             {"managed-settings.json", gone, true},
+		"a file of the folder": {filepath.Join("managed-settings.d", "10.json"), gone, true},
+		"the folder of files":  {"managed-settings.d", gone, true},
+		"the whole folder":     {"", gone, true},
+		"a file that is there": {"managed-settings.json", writeFileT(t, filepath.Join(t.TempDir(), "there.json"), `{"org":"org_linked"}`), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setupTestEnv(t)
+			link := filepath.Join(e.managed, tc.link)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link == "" {
+				if err := os.Remove(e.managed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(tc.target, link); err != nil {
+				t.Skip("no links here:", err)
+			}
+			r := mustLoad(t, Overrides{})
+			if got := len(r.UnreadableManaged) > 0; got != tc.unreadable || !got && r.Org != "org_linked" {
+				t.Errorf("unreadable = %q, org = %q, want unreadable = %t", r.UnreadableManaged, r.Org, tc.unreadable)
+			}
+		})
+	}
+	e := setupTestEnv(t)
+	own := e.writeUser(t, `{}`)
+	if err := os.Remove(own); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(gone, own); err != nil {
+		t.Skip("no links here:", err)
+	}
+	if r := mustLoad(t, Overrides{}); len(r.UnreadableManaged)+len(r.Warnings) > 0 {
+		t.Errorf("your own settings: unreadable = %q, warnings = %q, want none", r.UnreadableManaged, r.Warnings)
+	}
+}
+
+// A key inside permissions or auth that this version does not know is a warning in the
+// managed settings. In the others it is not, as with every other key there.
+func TestManagedUnknownKey(t *testing.T) {
+	const settings = `{"permissions":{"Deny":["Tag(create)"],"deny":["Tag(delete)"]},"auth":{"forceorg":"org_1","loginMethod":null},"later":1}`
+	e := setupTestEnv(t)
+	file := e.writeManaged(t, "managed-settings.json", settings)
+	e.writeUser(t, settings)
+	r := mustLoad(t, Overrides{})
+	want := []string{file + `: unknown key "permissions.Deny"; entry ignored`, file + `: unknown key "auth.forceorg"; entry ignored`}
+	slices.Sort(want)
+	slices.Sort(r.Warnings)
+	if !slices.Equal(r.Warnings, want) || len(r.UnreadableManaged) > 0 || len(r.Deny) != 1 {
+		t.Errorf("warnings = %q, want %q; unreadable = %q, want none; deny = %v, want one rule", r.Warnings, want, r.UnreadableManaged, r.Deny)
+	}
+}
+
 func TestEnvMapMergeHigherScopeWins(t *testing.T) {
 	e := setupTestEnv(t)
 	e.trust(t)

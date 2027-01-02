@@ -180,8 +180,9 @@ func authStatusCmd() *cobra.Command {
 	}
 }
 
-// credentialError says why a credential source gave no token. For an
-// auth.apiKeyHelper that failed it also names the file that sets it, and what helps.
+// credentialError says why a credential source gave no token, and for an
+// auth.apiKeyHelper that failed also what helps. It names the file of the helper when
+// that is a managed one.
 func credentialError(cfg *config.Resolved, err error) string {
 	var failed *auth.HelperError
 	if !errors.As(err, &failed) {

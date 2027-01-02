@@ -1,6 +1,7 @@
 // Package telemetry implements a minimal, privacy-first usage emitter
 // (spec §6.10). OFF by default; enabled only via telemetry.enabled=true or
-// TALLYFY_TELEMETRY=1 plus an explicit endpoint.
+// TALLYFY_TELEMETRY=1 plus an explicit endpoint. When the managed settings set
+// telemetry.enabled, that decides and the variable does not.
 //
 // Exactly five fields are ever emitted - never tokens, org data, arguments,
 // or resource content:
@@ -15,7 +16,8 @@
 // THIS FILE IS THE FROZEN CONTRACT consumed by internal/cli.
 package telemetry
 
-// EnvEnable force-enables telemetry when set to "1" (endpoint still required).
+// EnvEnable enables telemetry when set to "1" (endpoint still required), unless the
+// managed settings set telemetry.enabled.
 const EnvEnable = "TALLYFY_TELEMETRY"
 
 // Event is the single record emitted per CLI invocation when enabled.

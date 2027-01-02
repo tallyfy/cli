@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/hooks"
+	"github.com/tallyfy/cli/internal/permissions"
 	"github.com/tallyfy/cli/pkg/tallyfy"
 )
 
@@ -494,6 +495,9 @@ func checkKickoffLengthsBulk(header []string, dataRows [][]string, nameIdx int, 
 func prepareKickoff(cmd *cobra.Command, ctx *Context, org, blueprintID string, keys []string) (map[string]tallyfy.KickoffField, map[string]json.Number, error) {
 	if len(keys) == 0 {
 		return nil, nil, nil
+	}
+	if err := ctx.stopIfLimitUnreadable(permissions.Token{Resource: "Process", Verb: "launch"}); err != nil {
+		return nil, nil, err
 	}
 	fields, err := ctx.API.GetKickoffFields(cmd.Context(), org, blueprintID)
 	if err != nil {

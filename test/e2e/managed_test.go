@@ -202,13 +202,20 @@ func TestManagedSettings(t *testing.T) {
 			`{"permissions":{"allow":"Tag(create)"}}`:            "",
 			`{"org":5,"hooks":[],"auth":{"loginMethod":"none"}}`: "",
 		} {
-			for _, args := range [][]string{{"tag", "create", "--title", "x"}, {"--dry-run", "tag", "create", "--title", "x"}, {"tag", "list"}, {"api", "GET", "me"}} {
+			launch := []string{"process", "launch", "--blueprint", "bp_1", "--name", "x"}
+			for _, args := range [][]string{{"tag", "create", "--title", "x"}, {"--dry-run", "tag", "create", "--title", "x"}, {"tag", "list"}, {"api", "GET", "me"}, launch} {
 				res, sent := create(t, settings, args...)
 				if what != "" && (res.code != 4 || sent != 0 || !strings.Contains(res.stderr, file+": "+what) || !strings.Contains(res.stderr, "Your administrator has to correct that first")) {
 					t.Errorf("%s: %q: exit = %d, requests = %d, want 4, none, %s and %s; stderr=%s", settings, args, res.code, sent, file, what, res.stderr)
 				}
 				if what == "" && res.code != 0 {
 					t.Errorf("%s: %q: exit = %d, want 0; stderr=%s", settings, args, res.code, res.stderr)
+				}
+			}
+			if what != "" {
+				// With a kick-off value the launch reads from the API first, unless it has to stop.
+				if res, sent := create(t, settings, append(launch, "--field", "a=b")...); res.code != 4 || sent != 0 {
+					t.Errorf("%s: a launch with a kick-off value: exit = %d, requests = %d, want 4 and none; stderr=%s", settings, res.code, sent, res.stderr)
 				}
 			}
 			for _, args := range [][]string{{"config", "get", "output"}, {"update", "--check"}, {"doctor", "-o", "csv", "--base-url", releases.URL}} {
@@ -226,6 +233,14 @@ func TestManagedSettings(t *testing.T) {
 		}
 		if err := os.Remove(filepath.Join(ws.home, ".tallyfy", "settings.json")); err != nil {
 			t.Fatal(err)
+		}
+
+		// A key that this version does not know is a warning, and the rest counts.
+		res, sent := create(t, `{"permissions":{"Deny":["Tag(list)"],"deny":["Tag(create)"]},"auth":{"forceorg":"org_9"}}`, "tag", "list")
+		for _, key := range []string{"permissions.Deny", "auth.forceorg"} {
+			if want := fmt.Sprintf("warning: %s: unknown key %q; entry ignored\n", file, key); res.code != 0 || sent != 1 || !strings.Contains(res.stderr, want) {
+				t.Errorf("unknown key %s: exit = %d, requests = %d, want 0, 1 and %s; stderr=%s", key, res.code, sent, want, res.stderr)
+			}
 		}
 
 		if os.Geteuid() == 0 {
@@ -316,18 +331,28 @@ func TestManagedSettings(t *testing.T) {
 			"GET me --query org=org_other":                                  4,
 			"GET me --query organization_id=org_other":                      4,
 			"GET me --query title=org_other":                                0,
+			"GET support/org_other/users":                                   4,
+			"GET support/org_test/users":                                    0,
+			"GET me --query Tenant=org_other":                               4,
+			"GET me --query organization.id=org_other":                      4,
+			"GET me?%20tenant[]=org_other":                                  4,
+			"GET me?a=1;b=2":                                                4,
 			clone:                                                           0,
 			clone + " --query tenant=org_other":                             4,
 			clone + " --input " + body(`{"tenant":"org_other"}`):            4,
 			clone + " --input " + body(`{"tenant":"org_test"}`):             0,
 			clone + " --input " + body(`{"title":"org_other"}`):             0,
 			clone + " --input " + body(`{"organization_id":["org_other"]}`): 4,
+			clone + " --input " + body(`{"rows":[{"Tenant":"org_other"}]}`): 4,
+			clone + " --input " + body(`{"rows":[{"tenant":"org_test"}]}`):  0,
+			clone + " --input " + body(`{"tenant":"org_test","TENANT":""}`): 4,
+			clone + " --input " + body(`tenant=org_test`):                   4,
 		} {
 			for _, more := range [][]string{nil, {"--org", "org_other"}, {"--dry-run"}} {
 				args := slices.Concat([]string{"--yes", "--api-key", e2eToken, "--base-url", api.url, "api"}, strings.Fields(request), more)
 				res := run(t, force, args...)
 				sent := len(api.take())
-				if res.code != want || want != 0 && (sent != 0 || !strings.Contains(res.stderr, "org_test")) {
+				if res.code != want || want != 0 && (sent != 0 || !strings.Contains(res.stderr, "org_test") && !strings.Contains(res.stderr, "cannot be read in full")) {
 					t.Errorf("%s %q: exit = %d, requests = %d, want %d; stderr=%s", request, more, res.code, sent, want, res.stderr)
 				}
 			}

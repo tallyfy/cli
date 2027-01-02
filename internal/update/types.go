@@ -13,7 +13,8 @@ const (
 )
 
 // EnvNoUpdateCheck disables the passive update notice when set (non-empty,
-// not "0"). Explicit `tallyfy update` still works.
+// not "0"), unless the managed settings set update.autoUpdate. Explicit
+// `tallyfy update` still works.
 const EnvNoUpdateCheck = "TALLYFY_NO_UPDATE_CHECK"
 
 // Channel selects which releases are eligible.

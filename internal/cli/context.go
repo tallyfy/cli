@@ -210,11 +210,21 @@ func (c *Context) CheckPermission(resource, verb string) error {
 	return c.checkPermission(permissions.Token{Resource: resource, Verb: verb}, permissions.Token{})
 }
 
+// stopIfLimitUnreadable refuses the command tok while the managed settings have a
+// limit that cannot be read. checkPermission calls it, and so does a command that reads
+// from the API before that.
+func (c *Context) stopIfLimitUnreadable(tok permissions.Token) error {
+	if reason := unreadableLimit(c.Cfg); reason != "" {
+		return &PermissionDeniedError{Token: tok, Result: permissions.Result{Decision: permissions.Deny, Reason: reason}}
+	}
+	return nil
+}
+
 // checkPermission enforces the permission engine for the command tok, which deletes
 // when deletes is not empty, see deletesToken.
 func (c *Context) checkPermission(tok, deletes permissions.Token) error {
-	if reason := unreadableLimit(c.Cfg); reason != "" {
-		return &PermissionDeniedError{Token: tok, Result: permissions.Result{Decision: permissions.Deny, Reason: reason}}
+	if err := c.stopIfLimitUnreadable(tok); err != nil {
+		return err
 	}
 	res := permissions.Evaluate(permissions.Input{
 		Token:                 tok,

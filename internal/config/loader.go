@@ -206,11 +206,25 @@ func readSettingsLayer(path string, scope Scope, warnings *[]string) (*Settings,
 		return parseSettingsJSON(data, path, scope, warnings)
 	case scope == ScopeFlags:
 		return nil, fmt.Errorf("--settings: %w", err)
-	case os.IsNotExist(err):
+	case os.IsNotExist(err) && (scope != ScopeManaged || !linkToNothing(path)):
 		return nil, nil
 	}
 	p := &settingsParser{file: path, scope: scope, warnings: warnings}
 	return p.skipFile(fmt.Sprintf("unreadable (%v)", err)), nil
+}
+
+// linkToNothing reports whether path, or the folder it is in, is a link to something
+// that is gone. A file is meant to be there then.
+func linkToNothing(path string) bool {
+	for _, p := range []string{path, filepath.Dir(path)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			continue
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // parseSettingsJSON decodes into map[string]any first, then extracts known
@@ -266,6 +280,14 @@ func (p *settingsParser) leaveOut(what, effect string, limit bool) {
 		effect = "the commands that permission rules cover stop"
 	}
 	*p.warnings = append(*p.warnings, what+"; "+effect)
+}
+
+// unknown warns about a key of the managed settings that this version does not have,
+// such as a limit with a wrong letter in its name.
+func (p *settingsParser) unknown(key string) {
+	if p.scope == ScopeManaged {
+		p.leaveOut(fmt.Sprintf("unknown key %q", key), "entry ignored", false)
+	}
 }
 
 func (p *settingsParser) str(v any, key string) *string {
@@ -412,6 +434,8 @@ func (p *settingsParser) permissions(o map[string]any) *PermissionsBlock {
 			b.Deny = p.strList(v, "permissions.deny")
 		case "allowManagedRulesOnly":
 			b.AllowManagedRulesOnly = p.boolean(v, "permissions.allowManagedRulesOnly")
+		default:
+			p.unknown("permissions." + k)
 		}
 	}
 	return b
@@ -500,6 +524,8 @@ func (p *settingsParser) auth(o map[string]any) *AuthBlock {
 			b.APIKeyHelper = p.str(v, "auth.apiKeyHelper")
 		case "forceOrg":
 			b.ForceOrg = p.str(v, "auth.forceOrg")
+		default:
+			p.unknown("auth." + k)
 		}
 	}
 	return b
