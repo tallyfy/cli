@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -62,6 +62,7 @@ type importPlan struct {
 	steps       []importStep
 	automations int    // automated actions in the file, which the import does not re-create
 	sourceOrg   string // the org the file was exported from; "" when the file does not say
+	sourceID    string // the blueprint the file was exported from; "" when the file does not say
 
 	kickoff          []formField // the kick-off fields, as the file has them
 	published, draft bool        // set when the original kept a draft and a published version
@@ -110,6 +111,7 @@ func parseImportPlan(data []byte) (*importPlan, error) {
 	delete(obj, "steps")
 	delete(obj, "stages")
 
+	plan.sourceID = idKey(obj["id"])
 	for _, f := range blueprintImportStripFields {
 		if _, ok := obj[f]; ok {
 			delete(obj, f)
@@ -365,6 +367,7 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 		return res, &importIncompleteError{blueprintID: b.ID, stage: stage, err: err}
 	}
 
+	plan.launchItself(b.ID)
 	refs := newFieldRefs(plan)
 	refs.made(plan.kickoff, kickoffAnswer(raw))
 
@@ -518,7 +521,7 @@ func runBlueprintImport(cctx context.Context, ctx *Context, org string, plan *im
 		ctx.warnf("%d text(s) still name a form field of the original, so change them in Tallyfy: %s", len(places), strings.Join(places, ", "))
 	}
 	if len(refused) > 0 {
-		ctx.warnf("the API refused %d guest(s), so the import leaves them off: %s", len(refused), strings.Join(refused, ", "))
+		ctx.warnf("the API did not take a step with these %d guest(s), so the import leaves them off: %s", len(refused), strings.Join(refused, ", "))
 	}
 	publishImported(cctx, ctx, org, b.ID, plan)
 	return res, nil
@@ -536,13 +539,17 @@ func (p *importPlan) readVersions(obj map[string]json.RawMessage) {
 
 // publishImported publishes the new blueprint when the original was published. No
 // process can be launched from a draft, so a blueprint that stays one gets a
-// warning with the command.
+// warning with the command. A dry run says so too, with id as a stand-in.
 func publishImported(cctx context.Context, ctx *Context, org, id string, plan *importPlan) {
 	switch {
 	case plan.draft:
 		ctx.warnf("the new blueprint is a draft, like the original, so it cannot be launched before: tallyfy blueprint publish %s", id)
 	case plan.published:
 		err := ctx.CheckPermission("Blueprint", "publish")
+		if err == nil && ctx.DryRun {
+			ctx.DryRunf("then publish the new blueprint, because the original was published (PUT /organizations/%s/checklists/%s/publish)", org, id)
+			return
+		}
 		if err == nil {
 			err = ctx.API.PublishBlueprint(cctx, org, id)
 		}
@@ -577,8 +584,8 @@ func createImportStep(cctx context.Context, ctx *Context, org, blueprintID strin
 	}
 }
 
-// leaveOffGuests removes from a step the guests that err names, or every guest when
-// the API refused them and named none. It removes nothing for any other error.
+// leaveOffGuests removes from a step the guest that err names, or every guest when the
+// API refused them without a name. It removes nothing for any other error.
 func leaveOffGuests(body map[string]json.RawMessage, err error) []refusedGuest {
 	var refusal *tallyfy.APIError
 	if !errors.As(err, &refusal) || !refusal.RefusedField("guests") {
@@ -586,19 +593,34 @@ func leaveOffGuests(body map[string]json.RawMessage, err error) []refusedGuest {
 	}
 	reason := strings.Join(refusal.Refusals("guests"), " ")
 	guests := guestEmails(body["guests"])
-	named := func(email string) bool { return strings.Contains(reason, `"`+strings.ToLower(email)+`"`) }
-	anyNamed := slices.ContainsFunc(guests, named)
+	named := firstNamed(reason, guests)
 	var left []refusedGuest
 	kept := []string{}
 	for _, email := range guests {
-		if named(email) || !anyNamed {
+		switch {
+		case named == "":
+			left = append(left, refusedGuest{email, "the API refused a guest of this step and did not say which: " + reason})
+		case strings.EqualFold(email, named):
 			left = append(left, refusedGuest{email, reason})
-		} else {
+		default:
 			kept = append(kept, email)
 		}
 	}
 	body["guests"], _ = json.Marshal(kept)
 	return left
+}
+
+// firstNamed returns the email address that text names first, or "" when it names
+// none of them. An address that is only a part of a longer one in text does not count.
+func firstNamed(text string, emails []string) string {
+	first, named := len(text), ""
+	for _, email := range emails {
+		alone := regexp.MustCompile(`(?i)(?:^|[^\w.+%-])(` + regexp.QuoteMeta(email) + `)(?:$|[^\w.+%@-]|\.(?:$|\W))`)
+		if at := alone.FindStringSubmatchIndex(text); at != nil && at[2] < first {
+			first, named = at[2], email
+		}
+	}
+	return named
 }
 
 // kickoffAnswer returns the kick-off fields in the API's answer to a create.
@@ -695,12 +717,11 @@ func withFirstKey(raw json.RawMessage, name string, value any) json.RawMessage {
 }
 
 // importChecks says what an import must check against the org it imports
-// into before it creates anything. api-v2 answers 422 to a blueprint or step
-// naming a user or group the org does not have (org_user, org_group), to a
-// default tag the org does not have (CreateChecklistRequest), and to a step
-// guest the org would not take as a guest (ValidGuestEmail). The org the file came
-// from is checked too, because a member, a group or a tag can be gone since the
-// export.
+// into before it creates anything. The API answers 422 to a blueprint or step
+// naming a user or group the org does not have, to a default tag the org does not
+// have, and to a step guest the org would not take as a guest. The org the file
+// came from is checked too, because a member, a group or a tag can be gone since
+// the export.
 type importChecks struct {
 	users  bool // the blueprint or a step names users
 	groups bool // the blueprint or a step names groups
@@ -867,7 +888,7 @@ func readTargetOrg(cctx context.Context, ctx *Context, org string, c importCheck
 			}
 			t.ssoDomains = make(map[string]bool, len(ds))
 			for _, d := range ds {
-				t.ssoDomains[d.Name] = true
+				t.ssoDomains[strings.ToLower(d.Name)] = true
 			}
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +77,7 @@ type importAPI struct {
 	failTemplateEdit bool
 
 	blueprints    map[string]bool   // other blueprints of the org, which a step can launch
-	lists         map[string]bool   // the org's lists
+	lists         map[string][]int  // the org's lists, with the IDs of their columns
 	systemLists   map[string]bool   // its two lists of members and guests, which GET lists/{id} does not show
 	refusedGuests map[string]string // email -> what the API says when it refuses it for a reason of its own
 	published     []string          // the blueprints that were published
@@ -109,7 +110,7 @@ func newImportAPI(t *testing.T) (*importAPI, *httptest.Server) {
 	t.Helper()
 	api := &importAPI{templates: map[string]*fakeTemplate{}, stepOwner: map[string]string{}, members: map[string]bool{}, groups: map[string]bool{},
 		tags: map[string]string{}, lookups: map[string]int{}, lookupQuery: map[string]string{},
-		blueprints: map[string]bool{}, lists: map[string]bool{}, systemLists: map[string]bool{}, refusedGuests: map[string]string{}}
+		blueprints: map[string]bool{}, lists: map[string][]int{}, systemLists: map[string]bool{}, refusedGuests: map[string]string{}}
 	if err := json.Unmarshal(readFixture(t, "blueprint-export-milestone.json"), &api.source); err != nil {
 		t.Fatal(err)
 	}
@@ -231,8 +232,13 @@ func (a *importAPI) getList(w http.ResponseWriter, parts []string) {
 			}
 		}
 	}
-	if len(parts) == 1 && a.lists[parts[0]] {
-		writeJSON(w, 200, `{"data":{"id":`+parts[0]+`,"title":"Countries"}}`)
+	if columns, ok := a.lists[parts[0]]; ok && len(parts) == 1 {
+		list := map[string]any{"id": json.Number(parts[0]), "title": "Countries", "columns": []any{}}
+		for _, id := range columns {
+			list["columns"] = append(list["columns"].([]any), map[string]any{"id": id, "title": "Column"})
+		}
+		b, _ := json.Marshal(map[string]any{"data": list})
+		writeJSON(w, 200, string(b))
 		return
 	}
 	writeJSON(w, 404, `{"error":true,"message":"list not found"}`)
@@ -257,16 +263,28 @@ func refusedField(w http.ResponseWriter, field, msg string) {
 }
 
 // missingNeed mirrors the API's rules for what a step or a form field names: the
-// blueprint it launches and the list its options come from have to be in the org.
+// blueprint it launches and the list its options come from have to be in the org, and
+// the field's two columns have to be in that list, unless it is one the API keeps
+// itself.
 func (a *importAPI) missingNeed(body map[string]any, fields string) (key, msg string) {
-	if launch, _ := body["bp_to_launch"].(map[string]any); launch != nil && !a.blueprints[fmt.Sprint(launch["id"])] {
+	if launch, _ := body["bp_to_launch"].(map[string]any); launch != nil && !a.blueprints[fmt.Sprint(launch["id"])] && a.templates[fmt.Sprint(launch["id"])] == nil {
 		return "bp_to_launch.id", "The selected bp to launch.id is invalid."
 	}
 	list, _ := body[fields].([]any)
 	for _, f := range list {
 		from, _ := f.(map[string]any)["list"].(map[string]any)
-		if id := fmt.Sprint(from["id"]); from != nil && !a.lists[id] && !a.systemLists[id] {
+		id := fmt.Sprint(from["id"])
+		if from == nil || a.systemLists[id] {
+			continue
+		}
+		columns, ok := a.lists[id]
+		if !ok {
 			return fields + ".0.list.id", "The selected " + fields + ".0.list.id is invalid."
+		}
+		for _, key := range []string{"label", "key"} {
+			if column, _ := from[key].(float64); !slices.Contains(columns, int(column)) {
+				return fields + ".0.list.id", "The label and key must be columns from the list"
+			}
 		}
 	}
 	return "", ""
@@ -423,8 +441,9 @@ func (a *importAPI) listTags(w http.ResponseWriter, all bool) {
 func (a *importAPI) guestRefusal(email string) string {
 	e := strings.ToLower(email)
 	if a.samlEnabled {
-		if _, domain, ok := strings.Cut(e, "@"); ok && has(a.domains, domain) {
-			return `"` + e + `" uses the company domain ` + domain + `, which signs in with single sign-on.`
+		_, domain, _ := strings.Cut(e, "@")
+		if slices.ContainsFunc(a.domains, func(d string) bool { return strings.ToLower(d) == domain }) {
+			return "You cannot add " + e + " as a guest because their email domain matches one of your company domains - " + domain + ". You need to invite them as a member instead."
 		}
 	}
 	for id := range a.members {
@@ -982,6 +1001,9 @@ func TestBlueprintImportDryRun(t *testing.T) {
 	}
 	if !strings.Contains(res.stdout, "then 1 milestone(s)") || !strings.Contains(res.stdout, "and 3 step(s) in order") {
 		t.Errorf("dry run should list the milestones and steps it would create:\n%s", res.stdout)
+	}
+	if want := "[dry-run] then edit the blueprint or a step once more where"; !strings.Contains(res.stdout, want) || strings.Contains(res.stdout, "publish") {
+		t.Errorf("dry run should have %q and no publish, because the original had one version:\n%s", want, res.stdout)
 	}
 	api.mu.Lock()
 	defer api.mu.Unlock()
@@ -1541,7 +1563,7 @@ func TestBlueprintImportOtherOrgGuests(t *testing.T) {
 			configure(api, func(a *importAPI) {
 				a.members["123"] = true
 				a.samlEnabled = tc.sso
-				a.domains = []string{"corp.example"}
+				a.domains = []string{"Corp.Example"} // the API compares in lower case
 			})
 			res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
 			if res.code != 0 {

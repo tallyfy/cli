@@ -381,15 +381,16 @@ counts from another step at the new copy of that step. If a request fails
 part way, the error names the blueprint that was created so you can delete it.
 
 Variables in the texts, and the form fields in the text of a document, point at
-the new fields after the import. The text of a form field is set when the field
-is made and cannot be changed later. When it names a field that is made after it,
-a warning names that place.
+the new fields after the import. A step that launches its own blueprint launches
+the new one. The import does not change the text of a form field after it makes the
+field. When that text names a field that is made later, a warning names the place,
+so that you can change it in Tallyfy.
 
 Before it creates anything, the import checks the file against the org, also when
 the file comes from that same org. It stops with exit code 7 when a step launches
-a blueprint that the org does not have, or a form field uses a list that it does
-not have. It leaves off what the org would refuse, with one warning for each kind
-naming every one it left off:
+another blueprint that the org does not have, or a form field uses a list, or a
+column of it, that the org does not have. It leaves off these when the org would
+refuse them, with one warning for each kind naming every one it left off:
   - users and groups assigned to the blueprint or to a step that are not
     members or groups of that org
   - the blueprint's default tag, when that org does not have it
@@ -399,9 +400,10 @@ A guest that the API refuses for another reason is left off when its step is
 made, and a warning gives the reason.
 
 The import also warns about
-  - what the original had and the new blueprint does not: automations, job titles,
-    tags, default watchers, attached files, custom field values, a choice of
-    webhook events, its folder, and limits on who can use it
+  - these things when the original had them, because the new blueprint does not:
+    automations, job titles, tags, default watchers, attached files, guests it was
+    shared with, custom field values, a choice of webhook events, its folder, and
+    limits on who can use it
   - settings that work from the moment of the import: webhook addresses, the
     public library and the public kick-off form
 
@@ -439,6 +441,8 @@ command that publishes it, because a draft cannot be launched.`,
 				}
 				ctx.DryRunf("then %d milestone(s) (POST /organizations/%s/stages) and %d step(s) in order (POST /organizations/%s/checklists/{new id}/steps)",
 					len(plan.milestones), org, len(plan.steps), org)
+				ctx.DryRunf("then edit the blueprint or a step once more where a text names a new form field or a deadline counts from a later step (PUT /organizations/%s/checklists/{new id} and .../steps/{step id})", org)
+				publishImported(cmd.Context(), ctx, org, "{new id}", plan)
 				if n := plan.needs(); n.any() {
 					ctx.DryRunf("first check that org %s has %s, and stop when one is missing", org, output.Printable(n.describe()))
 				}
@@ -639,7 +643,8 @@ func blueprintAutomationDeleteCmd() *cobra.Command {
 
 This command runs the PreDelete and PostDelete hooks. Their event has the resource
 "automation", the automation's ID, and the blueprint's ID as args.blueprint_id. A
-permission rule or a hook matcher for it is Blueprint(automation).`,
+permission rule or a hook matcher for it is Blueprint(automation). A hook matcher, a
+deny rule or an ask rule *(delete) covers it too.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, org, err := blueprintContext(cmd)

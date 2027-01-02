@@ -16,6 +16,7 @@ type notInExport struct {
 	JobTitles   int `json:"job_titles"`
 	Tags        int `json:"tags"`
 	Permissions int `json:"permissions"`
+	SharedWith  int `json:"shared_with"`
 	Watchers    int `json:"watchers"`
 	Files       int `json:"files"`
 }
@@ -48,13 +49,18 @@ func readNotInExport(cctx context.Context, ctx *Context, org, id string) (*notIn
 		Watchers: count(bp.MemberWatchers) + count(bp.GuestWatchers),
 		Files:    count(bp.Assets),
 	}
-	// One list for each right, empty while every member has that right.
+	// One list of members or groups for each right, empty while every member has that
+	// right. Two more lists hold the guests and guest groups the blueprint is shared
+	// with, and those limit nobody.
 	var rights struct {
 		Data map[string][]json.RawMessage `json:"data"`
 	}
 	_ = json.Unmarshal(bp.Permissions, &rights)
-	for _, who := range rights.Data {
-		if len(who) > 0 {
+	for right, who := range rights.Data {
+		switch {
+		case strings.Contains(right, "_guest"):
+			n.SharedWith += len(who)
+		case len(who) > 0:
 			n.Permissions++
 		}
 	}
@@ -93,11 +99,12 @@ func (p *importPlan) leftOut(org string) []string {
 		add(n.Tags, "%d tag(s) on the blueprint and its steps")
 		add(n.Watchers, "%d default watcher(s)")
 		add(n.Files, "%d attached file(s)")
+		add(n.SharedWith, "%d guest(s) or guest group(s) it was shared with")
 		if n.Permissions > 0 {
 			lines = append(lines, fmt.Sprintf("the original had limits on who can use it, and the import does not carry them over. The new blueprint starts with the default access of org %s, which can be every member", org))
 		}
 	} else if p.exported {
-		lines = append(lines, "the file does not say whether the original had job titles, tags, default watchers, attached files or limits on who can use it, and the import carries none of them over. Export it again to know")
+		lines = append(lines, "the file does not say whether the original had job titles, tags, default watchers, attached files, guests it was shared with or limits on who can use it, and the import carries none of them over. Export it again to know")
 	}
 	add(p.customValues, "custom field values in %d place(s)")
 	add(p.webhookEvents, "a choice of webhook events in %d place(s)")

@@ -188,17 +188,44 @@ func (c *Client) BlueprintsExist(ctx context.Context, org string, ids []string) 
 	return found, nil
 }
 
-// ListExists reports whether org has a list that form fields can take their options
-// from and that the signed-in member can see. The org's own lists of members and
-// guests are not found by their id, so they are read from their own routes.
+// List is a list that form fields can take their options from. A field names the
+// list and two of its columns. Columns is nil when a field can name any, as with the
+// org's own lists of members and guests.
+type List struct {
+	ID      json.Number `json:"id"`
+	Columns []struct {
+		ID json.Number `json:"id"`
+	} `json:"columns"`
+}
+
+// HasColumn reports whether a form field can name the column.
+func (l *List) HasColumn(id string) bool {
+	if l.Columns == nil {
+		return true
+	}
+	for _, c := range l.Columns {
+		if c.ID.String() == id {
+			return true
+		}
+	}
+	return false
+}
+
+// FindList returns the list of org with that id, or nil when org has none that the
+// signed-in member can see. The org's own lists of members and guests are not found
+// by their id, so they are read from their own routes.
 // GET /organizations/{org}/lists/{id}
-func (c *Client) ListExists(ctx context.Context, org, id string) (bool, error) {
-	_, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", id), url.Values{"without_rows": {"1"}}, nil)
+func (c *Client) FindList(ctx context.Context, org, id string) (*List, error) {
+	data, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", id), url.Values{"without_rows": {"1"}}, nil)
 	if err == nil {
-		return true, nil
+		list := &List{}
+		if err := json.Unmarshal(data, list); err != nil {
+			return nil, fmt.Errorf("decode list %s of org %s: %w", id, org, err)
+		}
+		return list, nil
 	}
 	if CategoryOf(err) != CategoryNotFound {
-		return false, err
+		return nil, err
 	}
 	for _, own := range []string{"users", "guests"} {
 		data, err := doData(ctx, c, http.MethodGet, orgPath(org, "lists", "system", own), url.Values{"fields": {"id"}}, nil)
@@ -206,16 +233,14 @@ func (c *Client) ListExists(ctx context.Context, org, id string) (bool, error) {
 			continue
 		}
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		var list struct {
-			ID json.Number `json:"id"`
-		}
-		if json.Unmarshal(data, &list) == nil && list.ID.String() == id {
-			return true, nil
+		list := &List{}
+		if json.Unmarshal(data, list) == nil && list.ID.String() == id {
+			return list, nil
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // GetBlueprintSteps returns every step of a template as one raw JSON array,

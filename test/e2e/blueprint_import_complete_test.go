@@ -165,7 +165,7 @@ func TestBlueprintExportCountsWhatItLeavesOut(t *testing.T) {
 	configure(api, func(a *importAPI) {
 		for key, value := range map[string]string{
 			"tags":            `{"data":[{"id":"t1","title":"secret tag"}]}`,
-			"permissions":     `{"data":{"checklist_read":[123],"checklist_edit":[],"process_launch_group":["g1"]}}`,
+			"permissions":     `{"data":{"checklist_read":[123],"checklist_edit":[],"process_launch_group":["g1"],"checklist_read_guest":["guest_1"],"checklist_read_guest_group":["g2","g3"]}}`,
 			"member_watchers": `{"data":[{"id":"w1"}]}`,
 			"guest_watchers":  `{"data":[{"id":"w2"}]}`,
 			"assets":          `{"data":[{"id":"f1"}]}`,
@@ -197,7 +197,7 @@ func TestBlueprintExportCountsWhatItLeavesOut(t *testing.T) {
 	if err := json.Unmarshal(b, &file); err != nil || file.ID != importSource {
 		t.Fatalf("export is not the blueprint: %v\n%s", err, b)
 	}
-	if want := map[string]int{"job_titles": 2, "tags": 2, "permissions": 2, "watchers": 2, "files": 2}; !reflect.DeepEqual(file.NotInExport, want) {
+	if want := map[string]int{"job_titles": 2, "tags": 2, "permissions": 2, "shared_with": 3, "watchers": 2, "files": 2}; !reflect.DeepEqual(file.NotInExport, want) {
 		t.Errorf("not_in_export = %v, want %v", file.NotInExport, want)
 	}
 	if strings.Contains(string(b), "secret tag") {
@@ -209,6 +209,7 @@ func TestBlueprintExportCountsWhatItLeavesOut(t *testing.T) {
 		original + "2 tag(s) on the blueprint and its steps, and the import does not carry them over, so add them in Tallyfy",
 		original + "2 default watcher(s), and the import does not carry them over, so add them in Tallyfy",
 		original + "2 attached file(s), and the import does not carry them over, so add them in Tallyfy",
+		original + "3 guest(s) or guest group(s) it was shared with, and the import does not carry them over, so add them in Tallyfy",
 		original + "limits on who can use it, and the import does not carry them over. The new blueprint starts with the default access of org org_test, which can be every member",
 		original + "custom field values in 2 place(s), and the import does not carry them over, so add them in Tallyfy",
 		original + "a choice of webhook events in 1 place(s), and the import does not carry them over, so add them in Tallyfy",
@@ -225,7 +226,7 @@ func TestBlueprintExportCountsWhatItLeavesOut(t *testing.T) {
 // A file that does not say what it leaves out gets one general warning, and none at
 // all when a person wrote it. An export that cannot count says so and is written.
 func TestBlueprintImportOfAFileThatDoesNotSay(t *testing.T) {
-	const general = "the file does not say whether the original had job titles, tags, default watchers, attached files or limits on who can use it"
+	const general = "the file does not say whether the original had job titles, tags, default watchers, attached files, guests it was shared with or limits on who can use it"
 	api, srv := newImportAPI(t)
 	old := importFile(t, "org_source", nil)
 	if res := run(t, srv.URL, "", "blueprint", "import", old, "--dry-run"); strings.Count(res.stderr, general) != 1 {
@@ -253,13 +254,13 @@ func TestBlueprintImportStopsWhenTheOrgLacksWhatItNeeds(t *testing.T) {
 		field := kickoffField(kickoffID, kickoffAlias, "Country")
 		field["field_type"], field["list"] = "dropdown", map[string]any{"id": 12, "label": 1, "key": 2}
 		bp["prerun"] = []any{field}
-		capture(steps[1])["list"] = map[string]any{"id": 13, "label": 1, "key": 2}
+		capture(steps[1])["list"] = map[string]any{"id": 13, "label": 3, "key": 4}
 		steps[2]["bp_to_launch"] = map[string]any{"id": launchedID}
 	}
 	for _, source := range []string{"org_source", "org_test", ""} {
 		t.Run("from "+source, func(t *testing.T) {
 			api, srv := newImportAPI(t)
-			configure(api, func(a *importAPI) { a.lists["12"] = true })
+			configure(api, func(a *importAPI) { a.lists["12"] = []int{1, 2} })
 			path := importFile(t, source, needs)
 			res := run(t, srv.URL, "", "--yes", "blueprint", "import", path)
 			if res.code != 7 {
@@ -267,7 +268,8 @@ func TestBlueprintImportStopsWhenTheOrgLacksWhatItNeeds(t *testing.T) {
 			}
 			for _, want := range []string{"nothing was imported, because org org_test does not have what the file needs, or you cannot see it: ",
 				"blueprint " + launchedID + `, which step 3 ("wq4260 import step 3") launches`,
-				`list 13, which the field "wq4260 dropdown" on step 2 ("wq4260 import step 2") uses`} {
+				`list 13 with its columns 3 and 4, which the field "wq4260 dropdown" on step 2 ("wq4260 import step 2") uses`,
+				"put the new IDs in the file"} {
 				if !strings.Contains(res.stderr, want) {
 					t.Errorf("stderr missing %q:\n%s", want, res.stderr)
 				}
@@ -292,6 +294,64 @@ func TestBlueprintImportStopsWhenTheOrgLacksWhatItNeeds(t *testing.T) {
 				t.Errorf("exit = %d, want 0 when the org has everything; stderr=%s", res.code, res.stderr)
 			}
 		})
+	}
+}
+
+// A field names two columns of its list. The API refuses a column of another list, so
+// a list whose columns have other IDs stops the import too.
+func TestBlueprintImportStopsWhenTheListHasOtherColumns(t *testing.T) {
+	path := importFile(t, "org_source", func(_ map[string]any, steps []map[string]any) {
+		capture(steps[1])["list"] = map[string]any{"id": 90, "label": 40, "key": 41}
+	})
+	const user = `of list 90, which the field "wq4260 dropdown" on step 2 ("wq4260 import step 2") uses. Make it there first`
+	for _, tc := range []struct {
+		columns []int
+		missing string
+	}{
+		{[]int{300, 301}, ": columns 40 and 41 " + user},
+		{[]int{40, 301}, ": column 41 " + user},
+		{nil, ": columns 40 and 41 " + user},
+		{[]int{41, 40, 42}, ""},
+	} {
+		api, srv := newImportAPI(t)
+		configure(api, func(a *importAPI) { a.lists["90"] = tc.columns })
+		res := run(t, srv.URL, "", "--yes", "blueprint", "import", path)
+		api.mu.Lock()
+		made := len(api.templates)
+		api.mu.Unlock()
+		if tc.missing == "" && (res.code != 0 || made != 1) {
+			t.Errorf("columns %v: exit = %d, blueprints = %d, want 0 and 1; stderr=%s", tc.columns, res.code, made, res.stderr)
+		}
+		if tc.missing != "" && (res.code != 7 || made != 0 || !strings.Contains(res.stderr, tc.missing)) {
+			t.Errorf("columns %v: exit = %d, blueprints = %d, want 7, none and %q; stderr=%s", tc.columns, res.code, made, tc.missing, res.stderr)
+		}
+	}
+}
+
+// A step can launch its own blueprint again. The import makes that blueprint, so it is
+// not one that the org has to have, and the step launches the new one.
+func TestBlueprintImportOfAStepThatLaunchesItsOwnBlueprint(t *testing.T) {
+	for _, source := range []string{"org_source", "org_test"} {
+		path := importFile(t, source, func(bp map[string]any, steps []map[string]any) {
+			steps[2]["bp_to_launch"] = map[string]any{"id": bp["id"], "default_name_format": "Again after {{" + textAlias + "}}"}
+		})
+		api, srv := newImportAPI(t)
+		configure(api, func(a *importAPI) { a.blueprints[importSource] = source == "org_test" })
+		res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
+		if res.code != 0 {
+			t.Fatalf("from %s: exit = %d, want 0; stderr=%s", source, res.code, res.stderr)
+		}
+		api.mu.Lock()
+		id := importedID(t, res.stdout)
+		tpl := api.templates[id]
+		launch, _ := tpl.steps[2].body["bp_to_launch"].(map[string]any)
+		if want := fmt.Sprintf("Again after {{%s}}", tpl.steps[0].captures[0]["alias"]); launch["id"] != id || launch["default_name_format"] != want {
+			t.Errorf("from %s: step 3 launches %v, want %s with the name %q", source, launch, id, want)
+		}
+		api.mu.Unlock()
+		if dry := run(t, srv.URL, "", "--dry-run", "blueprint", "import", path); dry.code != 0 || strings.Contains(dry.stdout, importSource) {
+			t.Errorf("from %s: the dry run looks for the blueprint itself: exit = %d\n%s", source, dry.code, dry.stdout)
+		}
 	}
 }
 
@@ -382,6 +442,12 @@ func TestBlueprintImportPublishesAPublishedBlueprint(t *testing.T) {
 			if tc.denied {
 				args = append([]string{"--settings", `{"permissions":{"deny":["Blueprint(publish)"]}}`}, args...)
 			}
+			// The dry run says the same, except what only the API can refuse.
+			dry := run(t, srv.URL, "", append([]string{"--dry-run"}, args...)...)
+			publishes := strings.Contains(dry.stdout, "[dry-run] then publish the new blueprint, because the original was published (PUT /organizations/org_test/checklists/{new id}/publish)\n")
+			if dry.code != 0 || publishes != (tc.enabled && tc.published && !tc.denied) || !tc.refused && !strings.Contains(dry.stderr, strings.TrimSuffix(tc.warning, "bp_imp_1")) {
+				t.Errorf("dry run: exit = %d, want 0, the publish call when there will be one, and the warning %q:\n%s%s", dry.code, tc.warning, dry.stdout, dry.stderr)
+			}
 			res := run(t, srv.URL, "", args...)
 			if res.code != 0 {
 				t.Fatalf("exit = %d, want 0; stderr=%s", res.code, res.stderr)
@@ -399,16 +465,19 @@ func TestBlueprintImportPublishesAPublishedBlueprint(t *testing.T) {
 }
 
 // The API has reasons of its own to refuse a guest. The import leaves that guest
-// off, makes the step, and says so with what the API said.
+// off, keeps the others, makes the step, and says so with what the API said. When the
+// API names no guest, all of the step are left off, and the warning says why.
 func TestBlueprintImportLeavesOffAGuestTheAPIRefuses(t *testing.T) {
 	path := importFile(t, "org_source", func(_ map[string]any, steps []map[string]any) {
 		steps[0]["guests"] = []any{"Bot@Elsewhere.example", "pat@elsewhere.example", "sam@nomail.example"}
+		steps[1]["guests"] = []any{"a.kim@acme.example", "kim@acme.example.org", "kim@acme.example", "pat@elsewhere.example"}
 		steps[2]["guests"] = []any{"odd@elsewhere.example", "pat@elsewhere.example"}
 	})
 	api, srv := newImportAPI(t)
 	configure(api, func(a *importAPI) {
 		a.refusedGuests["bot@elsewhere.example"] = `"bot@elsewhere.example": You can not use a bot email address.`
 		a.refusedGuests["sam@nomail.example"] = `The domain "nomail.example" does not appear to accept mail, so "sam@nomail.example" cannot receive an invitation.`
+		a.refusedGuests["kim@acme.example"] = "You cannot add kim@acme.example as a guest because their email domain matches one of your company domains - acme.example. You need to invite them as a member instead."
 		a.refusedGuests["odd@elsewhere.example"] = "Invalid email address" // names nobody
 	})
 	res := run(t, srv.URL, "", "--yes", "blueprint", "import", path, "-o", "json")
@@ -417,15 +486,17 @@ func TestBlueprintImportLeavesOffAGuestTheAPIRefuses(t *testing.T) {
 	}
 	api.mu.Lock()
 	defer api.mu.Unlock()
-	if got, want := stepGuests(t, api, importedID(t, res.stdout)), []string{"[pat@elsewhere.example]", "[]", "[]"}; !reflect.DeepEqual(got, want) {
+	if got, want := stepGuests(t, api, importedID(t, res.stdout)), []string{"[pat@elsewhere.example]", "[a.kim@acme.example kim@acme.example.org pat@elsewhere.example]", "[]"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("guests = %q, want %q", got, want)
 	}
-	if n := strings.Count(res.stderr, "the API refused"); n != 1 {
+	if n := strings.Count(res.stderr, "warning: the API did not take"); n != 1 {
 		t.Errorf("warnings = %d, want 1:\n%s", n, res.stderr)
 	}
-	for _, want := range []string{"warning: the API refused 4 guest(s), so the import leaves them off: ",
+	for _, want := range []string{"warning: the API did not take a step with these 5 guest(s), so the import leaves them off: ",
 		`guest Bot@Elsewhere.example on step 1 ("wq4260 import step 1") ("bot@elsewhere.example": You can not use a bot email address.)`,
-		`guest sam@nomail.example on step 1`, `guest odd@elsewhere.example on step 3`, `guest pat@elsewhere.example on step 3`} {
+		`guest sam@nomail.example on step 1`, `guest kim@acme.example on step 2 ("wq4260 import step 2") (You cannot add kim@acme.example as a guest`,
+		`guest odd@elsewhere.example on step 3 ("wq4260 import step 3") (the API refused a guest of this step and did not say which: Invalid email address)`,
+		`guest pat@elsewhere.example on step 3`} {
 		if !strings.Contains(res.stderr, want) {
 			t.Errorf("stderr missing %q:\n%s", want, res.stderr)
 		}
