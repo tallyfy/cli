@@ -42,9 +42,10 @@ type release struct {
 //
 // ChannelStable uses releases/latest (GitHub already excludes drafts and
 // prereleases); ChannelLatest scans the newest 20 releases and picks the
-// highest semver tag including prereleases, skipping drafts. When current is
-// "dev" (source build) or not valid semver, UpdateAvailable is always false
-// but Latest is still filled. The requests carry GITHUB_TOKEN when it is set.
+// highest semver tag including prereleases, skipping drafts. For a binary that
+// Homebrew manages, ChannelLatest is ChannelStable. When current is "dev" (source
+// build) or not valid semver, UpdateAvailable is always false but Latest is still
+// filled. The requests carry GITHUB_TOKEN when it is set.
 func Check(ctx context.Context, current string, ch Channel) (*CheckResult, error) {
 	return check(ctx, current, ch, os.Getenv("GITHUB_TOKEN"))
 }

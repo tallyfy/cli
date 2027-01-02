@@ -87,7 +87,7 @@ Name a blueprint by its ID, not by its title. `tallyfy blueprint list` shows eac
   ```sh
   tallyfy task wait --process "$RUN_ID" --task "VP sign-off" --timeout 2h || exit 1
   ```
-  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed.
+  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed. With a title, `--task` takes the first task in the process's list that has that title, so pass the task ID when a title can repeat.
   To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh

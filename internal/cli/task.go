@@ -477,7 +477,9 @@ message says that.
 
 Designed for headless pipelines: it never prompts, writes progress to stderr,
 and writes the final task to stdout, also with exit code 10. --task matches an
-exact task ID or an exact task title (case-insensitive).`,
+exact task ID or an exact task title (case-insensitive). With a title it takes the
+first task in the process's list that has that title, so pass the task ID when a
+title can repeat.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)

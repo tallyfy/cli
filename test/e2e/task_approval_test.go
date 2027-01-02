@@ -85,8 +85,9 @@ func TestTaskWaitReadsTheApprovalAnswer(t *testing.T) {
 	}
 }
 
-// When several tasks match, task wait takes the first one in the list. That holds for a
-// task with archived_at too, which each task of an archived process has.
+// The list has two tasks with one title, one with an archived time beside one without, in
+// a process that is not archived. The test pins what version 0.1.6 does: task wait takes
+// the first one. Issue #42 decides the rule.
 func TestTaskWaitTakesTheFirstMatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if authorized(w, r) {
