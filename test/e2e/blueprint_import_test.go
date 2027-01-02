@@ -352,7 +352,7 @@ func (a *importAPI) createTemplate(w http.ResponseWriter, body map[string]any) {
 			return
 		}
 	}
-	// Its default folder must be one of the org's (tallyfy/api-v2#10386).
+	// Its default folder must be one of the org's.
 	if folder, _ := body["default_folder"].(string); folder != "" && !a.folders[folder] {
 		fail422(w, "The selected default folder is invalid.")
 		return
@@ -1305,19 +1305,21 @@ func TestBlueprintImportOtherOrgTemplateOnlyAssignees(t *testing.T) {
 }
 
 // The blueprint's default tag must be one of the org's tags. When it is not,
-// the import leaves it off and says so. Process tags count as tags, so the
-// lookup must ask for them too.
+// the import leaves it off and says so, and the setting that asks for a tag at
+// every launch goes with it. Process tags count as tags, so the lookup must ask
+// for them too.
 func TestBlueprintImportOtherOrgDefaultTag(t *testing.T) {
 	path := assigneesFixtureWith(t, "org_source", func(bp map[string]any, steps []map[string]any) {
 		bp["default_tag"] = "tag_source_1"
+		bp["tag_process"], bp["tag_changeable_by_launcher"] = true, false
 		clearAssignees(steps)
 	})
 	for _, tc := range []struct {
 		name, tagID, tagTitle string
-		want                  string // the default_tag the template create got
+		want, wantSetting     string // the default_tag and tag_process the template create got
 	}{
-		{"not in the org", "tag_other", "other", "(absent)"},
-		{"a process tag of the org", "tag_source_1", "step:approve", `"tag_source_1"`},
+		{"not in the org", "tag_other", "other", "(absent)", "(absent)"},
+		{"a process tag of the org", "tag_source_1", "step:approve", `"tag_source_1"`, "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, srv := newImportAPI(t)
@@ -1328,10 +1330,14 @@ func TestBlueprintImportOtherOrgDefaultTag(t *testing.T) {
 			}
 			api.mu.Lock()
 			defer api.mu.Unlock()
-			if got := templateField(t, api, importedID(t, res.stdout), "default_tag"); got != tc.want {
+			id := importedID(t, res.stdout)
+			if got := templateField(t, api, id, "default_tag"); got != tc.want {
 				t.Errorf("default_tag = %s, want %s", got, tc.want)
 			}
-			warned := strings.Contains(res.stderr, "leaves off the default tag tag_source_1, which is not in org org_test")
+			if got := templateField(t, api, id, "tag_process"); got != tc.wantSetting {
+				t.Errorf("tag_process = %s, want %s", got, tc.wantSetting)
+			}
+			warned := strings.Contains(res.stderr, "leaves off the default tag tag_source_1, which is not in org org_test (and tag_process, which asks for a tag at every launch)")
 			if warned != (tc.want == "(absent)") {
 				t.Errorf("default tag warning = %v, want %v:\n%s", warned, !warned, res.stderr)
 			}
@@ -1381,21 +1387,25 @@ func TestBlueprintImportWarningsStayOnOneLine(t *testing.T) {
 
 // The default folder and a borrowed kick-off form are records of the org the
 // file came from, so the import into another org leaves both off and names
-// them. The user the kick-off form is shared by stays when they are a member of
-// both orgs (tallyfy/work-queue#4356).
+// them. The setting that asks for a folder at every launch goes with the folder.
+// The user the kick-off form is shared by stays when they are a member of both
+// orgs.
 func TestBlueprintImportOtherOrgFolderAndKickoffForm(t *testing.T) {
 	for _, tc := range []struct {
 		name, sourceOrg, member string
 		sharer                  string // the kickoff_sharing_user_id the template create got
 		leftOff                 string
+		folderize               bool // every launch must name a folder, and only the default one is allowed
 	}{
-		{"the sharing user is not in the org", "org_source", "999", "(absent)", "default folder fld_source_1, borrowed kick-off form bp_source_9, kick-off sharing user 123\n"},
-		{"the sharing user is in both", "org_source", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n"},
-		{"a file that does not name its org", "", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n"},
+		{"the sharing user is not in the org", "org_source", "999", "(absent)", "default folder fld_source_1, borrowed kick-off form bp_source_9, kick-off sharing user 123\n", false},
+		{"the sharing user is in both", "org_source", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n", false},
+		{"a file that does not name its org", "", "123", "123", "default folder fld_source_1, borrowed kick-off form bp_source_9\n", false},
+		{"every launch must name a folder", "org_source", "123", "123", "default folder fld_source_1 (and folderize_process, which asks for a folder at every launch), borrowed kick-off form bp_source_9\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := assigneesFixtureWith(t, tc.sourceOrg, func(bp map[string]any, steps []map[string]any) {
 				bp["default_folder"] = "fld_source_1"
+				bp["folderize_process"], bp["folder_changeable_by_launcher"] = tc.folderize, !tc.folderize
 				bp["ko_form_blueprint_id"] = "bp_source_9"
 				bp["kickoff_sharing_user_id"] = 123
 				clearAssignees(steps)
@@ -1409,12 +1419,16 @@ func TestBlueprintImportOtherOrgFolderAndKickoffForm(t *testing.T) {
 			api.mu.Lock()
 			defer api.mu.Unlock()
 			id := importedID(t, res.stdout)
-			for key, want := range map[string]string{"default_folder": "(absent)", "ko_form_blueprint_id": "(absent)", "kickoff_sharing_user_id": tc.sharer} {
+			setting := "false" // off in the file, so it stays as it is
+			if tc.folderize {
+				setting = "(absent)"
+			}
+			for key, want := range map[string]string{"default_folder": "(absent)", "folderize_process": setting, "ko_form_blueprint_id": "(absent)", "kickoff_sharing_user_id": tc.sharer} {
 				if got := templateField(t, api, id, key); got != want {
 					t.Errorf("%s = %s, want %s", key, got, want)
 				}
 			}
-			if !strings.Contains(res.stderr, "so the import leaves off what org org_test does not have: "+tc.leftOff) {
+			if !strings.Contains(res.stderr, "so the import leaves off what org org_test may not have: "+tc.leftOff) {
 				t.Errorf("the warning should name %q:\n%s", tc.leftOff, res.stderr)
 			}
 			if api.lookups["users"] != 1 || totalLookups(api) != 1 {
@@ -1503,8 +1517,8 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	path := assigneesFixtureWith(t, "org_test", func(bp map[string]any, steps []map[string]any) {
 		bp["users"] = []any{123, 456}
 		bp["groups"] = []any{"grp_source_1"}
-		bp["default_tag"] = "tag_source_1"
-		bp["default_folder"] = "fld_source_1"
+		bp["default_tag"], bp["tag_process"] = "tag_source_1", true
+		bp["default_folder"], bp["folderize_process"] = "fld_source_1", true
 		bp["ko_form_blueprint_id"] = "bp_source_9"
 		bp["kickoff_sharing_user_id"] = 123
 		steps[0]["guests"] = []any{"outsider@elsewhere.example"}
@@ -1517,7 +1531,7 @@ func TestBlueprintImportSameOrgKeepsEverything(t *testing.T) {
 	defer api.mu.Unlock()
 	id := importedID(t, res.stdout)
 	for key, want := range map[string]string{"users": "[123,456]", "groups": `["grp_source_1"]`, "default_tag": `"tag_source_1"`,
-		"default_folder": `"fld_source_1"`, "ko_form_blueprint_id": `"bp_source_9"`, "kickoff_sharing_user_id": "123"} {
+		"tag_process": "true", "default_folder": `"fld_source_1"`, "folderize_process": "true", "ko_form_blueprint_id": `"bp_source_9"`, "kickoff_sharing_user_id": "123"} {
 		if got := templateField(t, api, id, key); got != want {
 			t.Errorf("blueprint %s = %s, want %s", key, got, want)
 		}
