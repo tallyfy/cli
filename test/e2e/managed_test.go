@@ -100,6 +100,14 @@ func TestManagedSettings(t *testing.T) {
 				t.Errorf("--check with the limit %s: exit = %d, want 0 and update_available %t in %s; stderr=%s", limit, res.code, available, res.stdout, res.stderr)
 			}
 		}
+		for _, args := range [][]string{{"update", "--dry-run"}, {"--dry-run", "update", "-o", "json"}} {
+			if res := run(t, `{}`, args...); res.code != 0 || !strings.Contains(res.stdout, "1.3.0") || downloads.Load() != 0 {
+				t.Errorf("%q: exit = %d, downloads = %d, want 0, the new version and none; got %s%s", args, res.code, downloads.Load(), res.stdout, res.stderr)
+			}
+		}
+		if res := run(t, `{}`, "update", "--dry-run"); !strings.Contains(res.stdout, "[dry-run] install tallyfy v1.3.0 in place of 1.2.0") {
+			t.Errorf("update --dry-run says %q", res.stdout)
+		}
 		run(t, `{"requiredMaximumVersion":"1.3.0"}`, "update")
 		if downloads.Load() == 0 {
 			t.Error("a release inside the limits was not downloaded")

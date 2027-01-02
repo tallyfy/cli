@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"runtime"
@@ -21,9 +22,9 @@ func init() {
 			Short: "Manage MCP server entries in .tallyfy/mcp.json",
 			Long: `Manage Model Context Protocol (MCP) server definitions for this project.
 
-These entries live in .tallyfy/mcp.json and let AI clients discover the
-Tallyfy MCP server (and any others you add). Use ` + "`mcp snippet`" + ` to print
-the equivalent config block for a specific AI client.`,
+These entries live in .tallyfy/mcp.json, a list that your team can keep in the
+project. Only this CLI reads that file. AI clients do not read it, so use
+` + "`tallyfy mcp snippet`" + ` to print what a client needs, and add it there.`,
 		}
 		cmd.AddCommand(mcpListCmd(), mcpAddCmd(), mcpRemoveCmd(), mcpSnippetCmd())
 		root.AddCommand(cmd)
@@ -156,11 +157,13 @@ func mcpRemoveCmd() *cobra.Command {
 func mcpSnippetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "snippet <name>",
-		Short: "Print an AI client's config block for a configured server",
-		Long: `Print the configuration block to paste into an AI client so it can reach
-one of your configured MCP servers. The servers come from the project's
-.tallyfy/mcp.json, so run ` + "`tallyfy trust`" + ` in the project first. A server that
-your settings turn off is refused, and ` + "`tallyfy mcp list`" + ` marks it.
+		Short: "Print what an AI client needs to reach a configured server",
+		Long: `Print the line or the configuration block to paste into an AI client so it can
+reach one of your configured MCP servers. Claude Desktop takes a server on the web
+by its address, so for that client the command prints the address. The servers
+come from the project's .tallyfy/mcp.json, so run ` + "`tallyfy trust`" + ` in the
+project first. A server that your settings turn off is refused, and
+` + "`tallyfy mcp list`" + ` marks it.
 
   tallyfy mcp snippet tallyfy                     # for Claude Code, the default
   tallyfy mcp snippet tallyfy --client cursor`,
@@ -186,11 +189,11 @@ your settings turn off is refused, and ` + "`tallyfy mcp list`" + ` marks it.
 	return cmd
 }
 
-// mcpSnippet returns the configuration block for one server of mcp.json, and a
-// note for the user, which is "" when there is nothing to say. It refuses a
-// server that is off, one from a folder that the user does not trust, and one
-// with a control character that the block cannot hold. JSON has escapes for a line
-// break and a tab, and the line for Claude Code has none.
+// mcpSnippet returns what a client needs for one server of mcp.json, and a note
+// for the user, which is "" when there is nothing to say. It refuses a server that
+// is off, one from a folder that the user does not trust, and one with a control
+// character that the snippet cannot hold. JSON has escapes for a line break and a
+// tab. The line for Claude Code and an address have none.
 func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string, err error) {
 	f, err := mcpconfig.Load(cfg.ProjectDir)
 	if err != nil {
@@ -217,7 +220,7 @@ func mcpSnippet(cfg *config.Resolved, client, name string) (snippet, note string
 		return "", "", &UsageError{Msg: err.Error()}
 	}
 	// An escape would paste as something else.
-	if output.EscapeControl(snippet) != snippet || client == "claude-code" && output.Value(snippet) != snippet {
+	if output.EscapeControl(snippet) != snippet || !json.Valid([]byte(snippet)) && output.Value(snippet) != snippet {
 		return "", "", &UsageError{Msg: "MCP server " + name + " has a control character in it, and a terminal would act on that. Take it out in " + path}
 	}
 	return snippet, note, nil

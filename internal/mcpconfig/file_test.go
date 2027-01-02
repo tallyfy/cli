@@ -223,15 +223,29 @@ const wantJSONFragment = `{
   }
 }`
 
-func TestSnippetClaudeDesktopAndCursor(t *testing.T) {
-	for _, client := range []string{"claude-desktop", "cursor"} {
-		got, _, err := Snippet("linux", client, "tallyfy", DefaultTallyfyServer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != wantJSONFragment {
-			t.Errorf("%s snippet:\n%s\nwant:\n%s", client, got, wantJSONFragment)
-		}
+func TestSnippetCursor(t *testing.T) {
+	got, note, err := Snippet("linux", "cursor", "tallyfy", DefaultTallyfyServer)
+	if err != nil || note != "" {
+		t.Fatalf("note = %q, err = %v, want none", note, err)
+	}
+	if got != wantJSONFragment {
+		t.Errorf("cursor snippet:\n%s\nwant:\n%s", got, wantJSONFragment)
+	}
+}
+
+// Claude Desktop takes a server on the web by its address, in its own settings. Its
+// config file is for a server that runs on your computer.
+func TestSnippetClaudeDesktop(t *testing.T) {
+	got, note, err := Snippet("linux", "claude-desktop", "tallyfy", DefaultTallyfyServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != DefaultTallyfyServer.URL || !strings.Contains(note, "connector") {
+		t.Errorf("snippet = %q with the note %q, want the address alone and how to add it", got, note)
+	}
+	got, note, err = Snippet("linux", "claude-desktop", "local", Server{Type: "stdio", Cmd: "npx"})
+	if err != nil || note != "" || !strings.Contains(got, `"command": "npx"`) {
+		t.Errorf("stdio snippet = %q with the note %q (%v), want a config block", got, note, err)
 	}
 }
 

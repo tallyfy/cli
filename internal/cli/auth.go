@@ -53,7 +53,9 @@ The token is validated against GET /me and stored in the OS keychain (or an
 AES-256-GCM encrypted file when no keychain is available).
 
 Non-interactive:
-  echo "$TOKEN" | tallyfy login --stdin`,
+  echo "$TOKEN" | tallyfy login --stdin
+
+With --no-input the command never asks, so it needs the token from a pipe.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, false)
@@ -66,12 +68,15 @@ Non-interactive:
 			}
 			fromStdin, _ := cmd.Flags().GetBool("stdin")
 			noBrowser, _ := cmd.Flags().GetBool("no-browser")
+			noInput, _ := cmd.Flags().GetBool("no-input")
 
 			var token string
 			switch {
-			case fromStdin || !ctx.Interactive:
+			case fromStdin || !stdinIsTerminal():
 				line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 				token = strings.TrimSpace(line)
+			case noInput:
+				return &UsageError{Msg: "--no-input stops the question for a token: pipe one to `tallyfy login --stdin`, or set " + auth.EnvToken}
 			default:
 				loginURL := auth.LoginURL(baseURL)
 				ctx.Infof("Open this URL to create a token, then paste it below:\n  %s\n", loginURL)

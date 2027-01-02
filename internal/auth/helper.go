@@ -51,8 +51,7 @@ func (w *capWriter) Write(p []byte) (int, error) {
 // cfg.Env pairs, a 10s timeout, and capped output capture. Stdout must be
 // either the HelperResult JSON object or a bare single-line token.
 //
-// All failures are returned as "apiKeyHelper failed: ..." so the CLI's
-// auth-error path (exit 3) reads cleanly.
+// All failures are returned as a *HelperError, which the CLI ends with exit 3.
 func runHelper(command string, extraEnv map[string]string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
@@ -68,15 +67,15 @@ func runHelper(command string, extraEnv map[string]string) (string, error) {
 
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("apiKeyHelper failed: timed out after %s%s", helperTimeout, stderrSummary(stderr.buf.String()))
+		return "", &HelperError{fmt.Errorf("timed out after %s%s", helperTimeout, stderrSummary(stderr.buf.String()))}
 	}
 	if err != nil {
-		return "", fmt.Errorf("apiKeyHelper failed: %v%s", err, stderrSummary(stderr.buf.String()))
+		return "", &HelperError{fmt.Errorf("%w%s", err, stderrSummary(stderr.buf.String()))}
 	}
 
 	tok, err := parseHelperOutput(stdout.buf.String())
 	if err != nil {
-		return "", fmt.Errorf("apiKeyHelper failed: %w", err)
+		return "", &HelperError{err}
 	}
 	return tok, nil
 }

@@ -748,6 +748,12 @@ func TestMCPSnippetDefaultClient(t *testing.T) {
 		t.Errorf("mcp snippet printed %q, want a line starting %q", res.stdout, want)
 	}
 
+	// A file in the project does not reach an AI client by itself, so the help says
+	// who reads it.
+	if help := run("mcp", "--help"); !strings.Contains(help.stdout, "AI clients do not read") {
+		t.Errorf("mcp --help does not say who reads mcp.json:\n%s", help.stdout)
+	}
+
 	// Only the --client flag's own help counts: the examples above it and
 	// cobra's "(default ...)" note would name a client even if the help did not.
 	help := run("mcp", "snippet", "--help")

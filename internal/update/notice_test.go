@@ -3,6 +3,7 @@ package update
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -45,22 +46,78 @@ func noticeCfg() *config.Resolved {
 
 const wantNotice = "A new version of tallyfy is available: v0.1.0 -> v0.2.0 (run: tallyfy update)\n"
 
-func TestMaybeNoticePrints(t *testing.T) {
-	noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: "v0.2.0"})
-	var buf bytes.Buffer
-	MaybeNotice(noticeCfg(), &buf, "table", false)
-	if buf.String() != wantNotice {
-		t.Errorf("got %q, want %q", buf.String(), wantNotice)
+// The notice comes with the check, so it is there on the first run that finds a newer
+// release, and at most once a day.
+func TestMaybeNoticeOnceADay(t *testing.T) {
+	noticeSetup(t, State{})
+	githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
+	now := time.Now()
+	oldNow := timeNow
+	timeNow = func() time.Time { return now }
+	t.Cleanup(func() { timeNow = oldNow })
+
+	for _, tc := range []struct {
+		when, want string
+		later      time.Duration
+	}{
+		{"on the first run", wantNotice, 0},
+		{"a minute later", "", time.Minute},
+		{"a day later", wantNotice, 25 * time.Hour},
+	} {
+		now = now.Add(tc.later)
+		var buf bytes.Buffer
+		MaybeNotice(noticeCfg(), &buf, "table", false)
+		if buf.String() != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.when, buf.String(), tc.want)
+		}
 	}
 }
 
 func TestMaybeNoticeEnvZeroStillPrints(t *testing.T) {
-	noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: "v0.2.0"})
+	noticeSetup(t, State{})
+	githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
 	t.Setenv(EnvNoUpdateCheck, "0")
 	var buf bytes.Buffer
 	MaybeNotice(noticeCfg(), &buf, "table", false)
 	if buf.String() != wantNotice {
 		t.Errorf("TALLYFY_NO_UPDATE_CHECK=0 must not suppress: got %q", buf.String())
+	}
+}
+
+// A check that fails counts for the day too, so that a computer with no way to
+// GitHub does not wait for an answer after each command. A newer version that an
+// earlier check found is still named.
+func TestMaybeNoticeWhenTheCheckFails(t *testing.T) {
+	noticeSetup(t, State{LatestSeen: "v0.2.0"})
+	old := APIBaseURL
+	APIBaseURL = "http://127.0.0.1:1"
+	t.Cleanup(func() { APIBaseURL = old })
+	for _, want := range []string{wantNotice, ""} {
+		var buf bytes.Buffer
+		MaybeNotice(noticeCfg(), &buf, "table", false)
+		if buf.String() != want {
+			t.Errorf("got %q, want %q", buf.String(), want)
+		}
+	}
+	if st := readState(); st.LatestSeen != "v0.2.0" || st.LastCheckUnix == 0 {
+		t.Errorf("state = %+v, want the time of the check and the version found earlier", st)
+	}
+}
+
+// When the time of a check cannot be saved, every command would check again. So
+// there is no check then.
+func TestMaybeNoticeWithoutAPlaceForItsState(t *testing.T) {
+	noticeSetup(t, State{})
+	githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	StatePath = func() (string, error) { return filepath.Join(file, "update-check.json"), nil }
+	var buf bytes.Buffer
+	MaybeNotice(noticeCfg(), &buf, "table", false)
+	if buf.Len() != 0 {
+		t.Errorf("printed %q, want nothing", buf.String())
 	}
 }
 
@@ -116,7 +173,8 @@ func TestMaybeNoticeGates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Fresh state per subtest: notice would fire if gates passed.
-			noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: "v0.2.0"})
+			noticeSetup(t, State{})
+			githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
 			cfg := noticeCfg()
 			mode, quiet := tc.mutate(t, cfg)
 			if tc.name == "nil cfg handled by caller guard" {
@@ -134,7 +192,8 @@ func TestMaybeNoticeGates(t *testing.T) {
 // The notice offers only a version that `tallyfy update` would install.
 func TestMaybeNoticeStaysInsideTheManagedLimits(t *testing.T) {
 	for limit, want := range map[string]string{"0.1.9": "", "0.2.0": wantNotice} {
-		noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: "v0.2.0"})
+		noticeSetup(t, State{})
+		githubStub(t, stubRelease("v0.2.0", false, false, true), nil, nil)
 		cfg := noticeCfg()
 		cfg.RequiredMaximumVersion = limit
 		var buf bytes.Buffer
@@ -146,46 +205,16 @@ func TestMaybeNoticeStaysInsideTheManagedLimits(t *testing.T) {
 }
 
 func TestMaybeNoticeUpToDateStaysSilent(t *testing.T) {
-	for _, seen := range []string{"", "v0.1.0", "v0.0.9"} {
-		noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: seen})
+	for _, newest := range []string{"v0.1.0", "v0.0.9"} {
+		noticeSetup(t, State{})
+		githubStub(t, stubRelease(newest, false, false, true), nil, nil)
 		var buf bytes.Buffer
 		MaybeNotice(noticeCfg(), &buf, "table", false)
 		if buf.Len() != 0 {
-			t.Errorf("latest_seen=%q: unexpectedly printed %q", seen, buf.String())
+			t.Errorf("newest=%q: unexpectedly printed %q", newest, buf.String())
 		}
-	}
-}
-
-func TestMaybeNoticeBackgroundRefresh(t *testing.T) {
-	// Stale last check (0) triggers the fire-and-forget refresh goroutine.
-	noticeSetup(t, State{LastCheckUnix: 0, LatestSeen: ""})
-	githubStub(t, stubRelease("v0.9.0", false, false, true), nil, nil)
-
-	var buf bytes.Buffer
-	MaybeNotice(noticeCfg(), &buf, "table", false)
-	if buf.Len() != 0 {
-		t.Errorf("nothing seen yet, must not print: %q", buf.String())
-	}
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if st := readState(); st.LatestSeen == "v0.9.0" && st.LastCheckUnix > 0 {
-			return // state rewritten by the background goroutine
+		if st := readState(); st.LatestSeen != newest || st.LastCheckUnix == 0 {
+			t.Errorf("newest=%q: state = %+v", newest, st)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("background check never rewrote state: %+v", readState())
-}
-
-func TestMaybeNoticeFreshCheckDoesNotRefresh(t *testing.T) {
-	noticeSetup(t, State{LastCheckUnix: time.Now().Unix(), LatestSeen: "v0.2.0"})
-	// No github stub: a spawned goroutine would error against the real API
-	// base within 1500ms, but more importantly the state must stay put.
-	before := readState()
-	var buf bytes.Buffer
-	MaybeNotice(noticeCfg(), &buf, "table", false)
-	time.Sleep(50 * time.Millisecond)
-	if after := readState(); after != before {
-		t.Errorf("fresh state must not be rewritten: before %+v after %+v", before, after)
 	}
 }

@@ -43,6 +43,15 @@ type Credential struct {
 	Source Source
 }
 
+// HelperError says that the auth.apiKeyHelper command gave no token. The CLI maps
+// it to exit 3, as it does ErrNoCredential.
+type HelperError struct{ Err error }
+
+func (e *HelperError) Error() string { return "apiKeyHelper failed: " + e.Err.Error() }
+
+// Unwrap returns what went wrong.
+func (e *HelperError) Unwrap() error { return e.Err }
+
 // ErrNoCredential is returned (wrapped) when no credential source yields a
 // token; the CLI maps it to exit 3 with a "run `tallyfy login`" hint.
 type ErrNoCredential struct{}

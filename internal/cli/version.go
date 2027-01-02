@@ -27,6 +27,7 @@ func init() {
 							"date":    version.Date,
 							"os":      runtime.GOOS + "/" + runtime.GOARCH,
 						}},
+						Single: true,
 					})
 				}
 				_, _ = fmt.Fprint(cmd.OutOrStdout(), versionLine())

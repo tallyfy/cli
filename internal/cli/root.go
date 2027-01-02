@@ -157,5 +157,7 @@ func finish(start time.Time, code int) {
 		Version:    version.Version,
 		OS:         runtime.GOOS + "/" + runtime.GOARCH,
 	})
-	update.MaybeNotice(ctx.Cfg, Stderr, string(ctx.OutputMode), ctx.Quiet)
+	if ctx.cmdPath != "update" { // it has just said which version is the newest
+		update.MaybeNotice(ctx.Cfg, Stderr, string(ctx.OutputMode), ctx.Quiet)
+	}
 }

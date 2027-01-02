@@ -63,7 +63,7 @@ func (r *resolver) Resolve(cfg *config.Resolved, apiKeyFlag string) (*Credential
 	if cfg != nil && cfg.APIKeyHelper != "" {
 		tok, err := r.runHelper(cfg.APIKeyHelper, cfg.Env)
 		if err != nil {
-			return nil, err // already prefixed "apiKeyHelper failed: ..."
+			return nil, err // a *HelperError
 		}
 		return &Credential{Token: tok, Source: SourceHelper}, nil
 	}

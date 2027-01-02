@@ -77,6 +77,13 @@ func readGlobalFlags(cmd *cobra.Command) globalFlags {
 // telemetry without re-loading config.
 var lastContext *Context
 
+// stdinIsTerminal and stdoutIsTerminal say whether a person types the input and
+// reads the output. Indirected for tests.
+var (
+	stdinIsTerminal  = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	stdoutIsTerminal = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
+)
+
 // NewContext loads config and (when needsAuth) resolves a credential and
 // builds the API client. Commands call this at the top of RunE.
 func NewContext(cmd *cobra.Command, needsAuth bool) (*Context, error) {
@@ -115,9 +122,7 @@ func newContext(cmd *cobra.Command, needsAuth, warn bool) (*Context, error) {
 		return nil, &UsageError{Msg: err.Error()}
 	}
 
-	interactive := !f.NoInput &&
-		term.IsTerminal(int(os.Stdin.Fd())) &&
-		term.IsTerminal(int(os.Stdout.Fd()))
+	interactive := !f.NoInput && stdinIsTerminal() && stdoutIsTerminal()
 
 	ctx := &Context{
 		Cfg:         cfg,

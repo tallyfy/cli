@@ -41,9 +41,9 @@ func Fields(cols []string, rows [][]string, items []any) Table {
 // trailing newline (when they emit anything at all).
 //
 //   - table: tabwriter-aligned columns, UPPERCASE headers, no borders, with
-//     control characters escaped (see Screen).
-//   - json: JSONItems pretty-printed with 2-space indent; a single element is
-//     emitted as that object, multiple elements as an array, none as [].
+//     control characters, line breaks and tabs escaped (see Line).
+//   - json: JSONItems pretty-printed with 2-space indent, as an array. A table
+//     with Single set is the one object by itself.
 //   - csv: RFC 4180 via encoding/csv - header row from Columns, then Rows
 //     (the pre-stringified table cells, not JSONItems).
 //   - ndjson: one compact JSON document per JSONItems element per line.
@@ -79,7 +79,11 @@ func renderTable(w io.Writer, t Table) error {
 		}
 	}
 	for _, row := range t.Rows {
-		if _, err := fmt.Fprintln(tw, strings.Join(row, "\t")); err != nil {
+		cells := make([]string, len(row))
+		for i, cell := range row {
+			cells[i] = Line(cell)
+		}
+		if _, err := fmt.Fprintln(tw, strings.Join(cells, "\t")); err != nil {
 			return err
 		}
 	}
@@ -90,7 +94,7 @@ func renderJSON(w io.Writer, t Table) error {
 	enc := json.NewEncoder(jsonScreen(w))
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if len(t.JSONItems) == 1 {
+	if t.Single && len(t.JSONItems) == 1 {
 		return enc.Encode(t.JSONItems[0])
 	}
 	items := t.JSONItems

@@ -93,6 +93,10 @@ func exitCodeFor(err error) int {
 	if errors.As(err, &nc) {
 		return ExitAuth
 	}
+	var he *auth.HelperError
+	if errors.As(err, &he) {
+		return ExitAuth
+	}
 	var pd *PermissionDeniedError
 	if errors.As(err, &pd) {
 		return ExitPermission

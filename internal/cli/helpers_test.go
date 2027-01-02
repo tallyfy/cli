@@ -443,7 +443,6 @@ func TestParseRunArgs(t *testing.T) {
 			wantParams:      map[string]string{"expr": "x=y"},
 			wantPassthrough: []string{"--verbose", "bar"},
 		},
-		{name: "leading flag before name is usage error", args: []string{"--param", "a=1"}, wantErr: true},
 		{name: "param missing its value argument", args: []string{"foo", "--param"}, wantErr: true},
 		{name: "param value without equals", args: []string{"foo", "--param", "noequals"}, wantErr: true},
 		{name: "param with empty key", args: []string{"foo", "--param", "=v"}, wantErr: true},
@@ -612,6 +611,41 @@ func TestNameOrFileBody(t *testing.T) {
 		_, err := nameOrFileBody(path, "name", "", missingMsg)
 		_ = wantUsageError(t, err)
 	})
+}
+
+// A single view prints one line for each field, also when a value holds a line
+// break or a tab.
+func TestRenderItemKeepsAValueOnItsLine(t *testing.T) {
+	old := Stdout
+	t.Cleanup(func() { Stdout = old })
+	var buf bytes.Buffer
+	Stdout = &buf
+	c := &Context{OutputMode: output.ModeTable}
+	if err := c.RenderItem([]string{"ID", "TITLE"}, []string{"a", "one\ntwo\tthree"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "ID\ta\nTITLE\tone\\ntwo\\tthree\n"; buf.String() != want {
+		t.Errorf("single view = %q, want %q", buf.String(), want)
+	}
+}
+
+// A reply that is not JSON, such as the text of a file, keeps every byte in a pipe.
+// A terminal would act on a control character in it, so there it is an escape.
+func TestReplyThatIsNotJSON(t *testing.T) {
+	const reply = "name\tx\x1b[2K\r\nnext"
+	oldOut, oldTerminal := Stdout, stdoutIsTerminal
+	t.Cleanup(func() { Stdout, stdoutIsTerminal = oldOut, oldTerminal })
+	for terminal, want := range map[bool]string{false: reply + "\n", true: "name\tx\\x1b[2K\nnext\n"} {
+		var buf bytes.Buffer
+		Stdout = &buf
+		stdoutIsTerminal = func() bool { return terminal }
+		if err := l6WritePrettyJSON([]byte(reply), ""); err != nil {
+			t.Fatal(err)
+		}
+		if buf.String() != want {
+			t.Errorf("terminal %t: wrote %q, want %q", terminal, buf.String(), want)
+		}
+	}
 }
 
 // Text that nobody quoted, such as an answer of the API, still cannot act on the

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -710,17 +711,22 @@ func l6SplitCSV(s string) []string {
 }
 
 // l6WritePrettyJSON pretty-prints raw JSON to outPath (0600), or to Stdout when
-// outPath is empty. Invalid JSON is written through unchanged.
+// outPath is empty. A control character in a text becomes a JSON escape, which is
+// the same text to whatever reads it. A reply that is not JSON, such as a file, is
+// written through unchanged, except to a terminal, which would act on a control
+// character in it.
 func l6WritePrettyJSON(raw json.RawMessage, outPath string) error {
+	text := string(raw)
 	var buf bytes.Buffer
-	if err := json.Indent(&buf, raw, "", "  "); err != nil {
-		buf.Reset()
-		buf.Write(raw)
+	if err := json.Indent(&buf, bytes.TrimSpace(raw), "", "  "); err == nil {
+		text = output.EscapeJSON(buf.String())
+	} else if outPath == "" && stdoutIsTerminal() {
+		text = output.EscapeControl(text)
 	}
-	buf.WriteByte('\n')
+	text += "\n"
 	if outPath == "" {
-		_, err := Stdout.Write(buf.Bytes())
+		_, err := io.WriteString(Stdout, text)
 		return err
 	}
-	return os.WriteFile(outPath, buf.Bytes(), 0o600) //nolint:gosec // user-chosen export path is intentional
+	return os.WriteFile(outPath, []byte(text), 0o600) //nolint:gosec // user-chosen export path is intentional
 }

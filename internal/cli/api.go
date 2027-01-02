@@ -2,11 +2,13 @@ package cli
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/hooks"
+	"github.com/tallyfy/cli/internal/output"
 )
 
 func init() {
@@ -23,8 +25,9 @@ authentication, and retry policy applied.
   tallyfy api GET  organizations/{org}/runs --query status=active --query per_page=100
 
 The path is relative to the API base URL (no leading slash needed). The
-response body is written to stdout verbatim; non-2xx responses still print
-the body and map to the usual exit codes (5 not-found, 7 validation, ...).`,
+response body is written to stdout, JSON with an indent and with an escape for a
+control character. Non-2xx responses still print the body and map to the usual
+exit codes (5 not-found, 7 validation, ...).`,
 			Args: cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				ctx, err := NewContext(cmd, true)
@@ -59,9 +62,14 @@ the body and map to the usual exit codes (5 not-found, 7 validation, ...).`,
 				if err := ctx.Guard("Api", "request", "", hooks.Payload{Resource: "api", ID: method + " " + path}); err != nil {
 					return err
 				}
-				if ctx.DryRun {
+				if ctx.DryRun && ctx.OutputMode == output.ModeTable {
 					ctx.DryRunf("%s %s query=%v body=%dB", method, path, query, len(body))
 					return nil
+				}
+				if ctx.DryRun {
+					return ctx.RenderItem([]string{"METHOD", "PATH", "QUERY", "BODY_BYTES"},
+						[]string{method, path, query.Encode(), strconv.Itoa(len(body))},
+						map[string]any{"dry_run": true, "method": method, "path": path, "query": query, "body_bytes": len(body)})
 				}
 
 				_, respBody, apiErr := ctx.API.Raw(cmd.Context(), method, path, query, body)

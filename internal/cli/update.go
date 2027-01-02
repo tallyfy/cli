@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tallyfy/cli/internal/config"
+	"github.com/tallyfy/cli/internal/output"
 	"github.com/tallyfy/cli/internal/update"
 	"github.com/tallyfy/cli/internal/version"
 )
@@ -20,6 +21,9 @@ func init() {
 
   tallyfy update           # update to the latest release on your channel
   tallyfy update --check   # report whether an update is available, install nothing
+
+With --dry-run the command names the version that it would install, and installs
+nothing.
 
 Downloaded binaries are verified against the release checksums before the
 running executable is atomically replaced. Homebrew-managed installs are
@@ -71,6 +75,13 @@ With --check it only names them, and counts no update.`,
 				}
 				if checkOnly {
 					ctx.Infof("update available: %s -> %s (run `tallyfy update`)\n", res.Current, res.Latest)
+					return report()
+				}
+				if ctx.DryRun && ctx.OutputMode == output.ModeTable {
+					ctx.DryRunf("install tallyfy %s in place of %s, from the %s channel", res.Latest, res.Current, res.Channel)
+					return nil
+				}
+				if ctx.DryRun {
 					return report()
 				}
 				ctx.Infof("updating tallyfy %s -> %s...\n", res.Current, res.Latest)

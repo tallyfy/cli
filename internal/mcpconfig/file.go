@@ -109,7 +109,9 @@ func Remove(f *File, name string) bool {
 //
 //   - "claude-code": a `claude mcp add` one-liner, with every value quoted for
 //     the shells of goos (a runtime.GOOS value)
-//   - "claude-desktop", "cursor": a pretty {"mcpServers": {...}} JSON fragment
+//   - "cursor": a pretty {"mcpServers": {...}} JSON fragment
+//   - "claude-desktop": the same for a server that runs on the computer. One on
+//     the web is added by its address inside Claude, so there it is the address
 //
 // The note is for the user, and "" when there is nothing to say. Unknown clients
 // are an error listing the supported ones.
@@ -123,6 +125,9 @@ func Snippet(goos, client, name string, s Server) (snippet, note string, err err
 		}
 		return snippet, note, nil
 	case "claude-desktop", "cursor":
+		if client == "claude-desktop" && s.Type != "stdio" {
+			return s.URL, "Claude Desktop takes a server on the web by this address. Open the connectors page in Claude, add a custom connector and paste the address", nil
+		}
 		fragment := File{MCPServers: map[string]Server{name: s}}
 		data, err := json.MarshalIndent(fragment, "", "  ")
 		if err != nil {
