@@ -86,49 +86,83 @@ func TestTaskWaitReadsTheApprovalAnswer(t *testing.T) {
 }
 
 // A task in a process's task list has archived_at when it was deleted, and also when its
-// process is archived. So one without it answers first, and the others count when they are
-// all there is.
-func TestTaskWaitReadsArchivedTasksLast(t *testing.T) {
-	task := func(id, title, fields string) string {
-		return fmt.Sprintf(`{"id":%q,"title":%q,"task_type":"approval",%s}`, id, title, fields)
-	}
+// process is archived. A deleted task never answers for a live process. When a title
+// leaves a choice between tasks, the command stops and names them.
+func TestTaskWaitWithDeletedAndArchivedTasks(t *testing.T) {
 	const (
-		approved = `"status":"completed","is_approved":true,"completed_at":"2026-12-01T10:00:00Z"`
-		rejected = `"status":"completed","is_approved":false,"completed_at":"2026-12-01T10:00:00Z"`
-		open     = `"status":"in-progress","is_approved":null,"completed_at":null`
+		approved = `"task_type":"approval","status":"completed","is_approved":true,"completed_at":"2026-12-01T10:00:00Z"`
+		rejected = `"task_type":"approval","status":"completed","is_approved":false,"completed_at":"2026-12-01T10:00:00Z"`
+		open     = `"task_type":"approval","status":"in-progress","is_approved":null,"completed_at":null`
+		done     = `"task_type":"task","status":"completed","completed_at":"2026-12-01T10:00:00Z"`
+		todo     = `"task_type":"task","status":"not-started","completed_at":null`
 		archived = `,"archived_at":"2026-12-01T11:00:00Z"`
 	)
-	tasks := strings.Join([]string{
-		task("vp_old", "VP sign-off", approved+archived),
-		task("vp_new", "VP sign-off", open),
-		task("cto_old", "CTO sign-off", open+archived),
-		task("cto_new", "CTO sign-off", approved),
-		task("cfo", "CFO sign-off", approved+archived),
-		task("legal", "Legal sign-off", rejected+archived),
-		task("board", "Board sign-off", open+archived),
-	}, ",")
+	task := func(id, title, fields string) string {
+		return fmt.Sprintf(`{"id":%q,"title":%q,%s}`, id, title, fields)
+	}
+	const runs = "/organizations/org_test/runs/"
+	replies := map[string]string{
+		runs + "run_live": `{"id":"run_live","archived_at":null}`,
+		runs + "run_live/tasks": "[" + strings.Join([]string{
+			task("vp", "VP sign-off", approved+archived),
+			task("cto_old", "CTO sign-off", approved+archived),
+			task("cto_new", "CTO sign-off", open),
+			task("cfo_old", "CFO sign-off", open+archived),
+			task("cfo_new", "CFO sign-off", approved),
+			task("draft", "Legal sign-off", approved),
+			task("final", "Legal sign-off", open),
+		}, ",") + "]",
+		runs + "run_archived": `{"id":"run_archived","archived_at":"2026-12-01T11:00:00Z"}`,
+		runs + "run_archived/tasks": "[" + strings.Join([]string{
+			task("vp", "VP sign-off", approved+archived),
+			task("cto", "CTO sign-off", rejected+archived),
+			task("cfo", "CFO sign-off", open+archived),
+			task("legal_1", "Legal sign-off", approved+archived),
+			task("legal_2", "Legal sign-off", rejected+archived),
+			task("ops_1", "Ops sign-off", open+archived),
+			task("ops_2", "Ops sign-off", approved+archived),
+			task("hr_1", "HR sign-off", approved+archived),
+			task("hr_2", "HR sign-off", approved+archived),
+			task("notes_1", "Write notes", done+archived),
+			task("notes_2", "Write notes", todo+archived),
+		}, ",") + "]",
+		runs + "run_unread/tasks": "[" + task("vp", "VP sign-off", approved+archived) + "]",
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if authorized(w, r) {
-			writeJSON(w, 200, `{"data":[`+tasks+`]}`)
+		if !authorized(w, r) {
+			return
 		}
+		if reply, ok := replies[r.URL.Path]; ok {
+			writeJSON(w, 200, `{"data":`+reply+`}`)
+			return
+		}
+		writeJSON(w, 404, `{"error":true,"message":"no such process"}`)
 	}))
 	t.Cleanup(srv.Close)
 
 	for _, tc := range []struct {
-		name       string
-		tasks      []string // a title, an ID or both
-		wantCode   int
-		wantStderr string
+		name, process string
+		tasks         []string // a title, an ID or both
+		wantCode      int
+		wantStderr    string
 	}{
-		{"approved and deleted, the new one is open", []string{"VP sign-off"}, 1, "(last status: in-progress)"},
-		{"open and deleted, the new one is approved", []string{"CTO sign-off"}, 0, "is complete"},
-		{"approved in an archived process", []string{"CFO sign-off", "cfo"}, 0, "is complete"},
-		{"rejected in an archived process", []string{"Legal sign-off", "legal"}, 10, "was rejected"},
-		{"open in an archived process", []string{"Board sign-off", "board"}, 1, "(last status: deleted, or in an archived process)"},
+		{"only a deleted one", "run_live", []string{"VP sign-off", "vp"}, 1, "(last status: deleted)"},
+		{"approved and deleted, the new one is open", "run_live", []string{"CTO sign-off"}, 1, "(last status: in-progress)"},
+		{"open and deleted, the new one is approved", "run_live", []string{"CFO sign-off"}, 0, "is complete"},
+		{"two tasks with one title", "run_live", []string{"Legal sign-off"}, 2, "2 tasks (draft, final)"},
+		{"one of the two by its ID", "run_live", []string{"draft"}, 0, "is complete"},
+		{"archived, approved", "run_archived", []string{"VP sign-off", "vp"}, 0, "is complete"},
+		{"archived, rejected", "run_archived", []string{"CTO sign-off", "cto"}, 10, "was rejected"},
+		{"archived, open", "run_archived", []string{"CFO sign-off", "cfo"}, 1, "(last status: in-progress, in an archived process)"},
+		{"archived, approved and then rejected", "run_archived", []string{"Legal sign-off"}, 2, "2 tasks (legal_1, legal_2)"},
+		{"archived, open and then approved", "run_archived", []string{"Ops sign-off"}, 2, "2 tasks (ops_1, ops_2)"},
+		{"archived, one done and one not", "run_archived", []string{"Write notes"}, 2, "2 tasks (notes_1, notes_2)"},
+		{"the process cannot be read", "run_unread", []string{"VP sign-off"}, 5, "no such process"},
+		{"archived, the same answer twice", "run_archived", []string{"HR sign-off"}, 0, "is complete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, sel := range tc.tasks {
-				res := run(t, srv.URL, "", "task", "wait", "--process", "run_gate", "--task", sel, "--timeout", "0s")
+				res := run(t, srv.URL, "", "task", "wait", "--process", tc.process, "--task", sel, "--timeout", "0s")
 				if res.code != tc.wantCode || !strings.Contains(res.stderr, tc.wantStderr) {
 					t.Errorf("%s: exit = %d, want %d and %q; stderr=%s", sel, res.code, tc.wantCode, tc.wantStderr, res.stderr)
 				}
@@ -140,7 +174,7 @@ func TestTaskWaitReadsArchivedTasksLast(t *testing.T) {
 // A rejection still writes the task to stdout, so a script can read it.
 func TestTaskWaitPrintsTheRejectedTask(t *testing.T) {
 	srv := newGateAPI(t)
-	res := run(t, srv.URL, "", "-o", "json", "task", "wait", "--process", "run_gate", "--task", "task_rejected")
+	res := run(t, srv.URL, "", "-o", "json", "task", "wait", "--process", "run_gate", "--task", "task_rejected", "--timeout", "0s")
 	if res.code != 10 {
 		t.Errorf("exit = %d, want 10; stderr=%s", res.code, res.stderr)
 	}

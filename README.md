@@ -87,7 +87,7 @@ Name a blueprint by its ID, not by its title. `tallyfy blueprint list` shows eac
   ```sh
   tallyfy task wait --process "$RUN_ID" --task "VP sign-off" --timeout 2h || exit 1
   ```
-  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed. A deleted task counts only when no other task matches. The tasks of an archived process still count.
+  If the task is an approval task, the command exits 0 when it is approved. It exits 10 when it ended without an approval, and stderr says whether it was rejected or has no stored answer. If the task is not completed before the timeout, the command exits 1. For any other task it exits 0 once the task is completed. When several tasks have the title, the command exits 2 and lists their IDs, so that you can pass one of them to `--task`. A deleted task does not count. The tasks of an archived process do, and several of those may have the title when their answers are the same.
   To answer an approval task from the command line, use `tallyfy task complete <taskID> --process "$RUN_ID" --approve` or `--reject`. For any other task these flags are refused.
 - **Multi-org management.** Run one script across every organization you belong to. In each org, assignees, guests and a default tag that org would refuse are left off, with a warning.
   ```sh

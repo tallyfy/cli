@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -477,8 +478,12 @@ message says that.
 
 Designed for headless pipelines: it never prompts, writes progress to stderr,
 and writes the final task to stdout, also with exit code 10. --task matches an
-exact task ID or an exact task title (case-insensitive). A deleted task counts
-only when no other task matches. The tasks of an archived process still count.`,
+exact task ID or an exact task title (case-insensitive). When several tasks have
+the title, the command exits 2 and lists their IDs.
+
+A deleted task does not count. The tasks of an archived process do, and the API
+does not say which of those were deleted earlier. So when several of them have
+the title, the command exits 2 unless their answers are the same.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := NewContext(cmd, true)
@@ -521,29 +526,21 @@ only when no other task matches. The tasks of an archived process still count.`,
 			goctx := cmd.Context()
 			deadline := time.Now().Add(timeout)
 			for {
-				tasks, _, err := ctx.API.ListRunTasks(goctx, org, process, tallyfy.ListOptions{All: true})
+				task, status, err := taskToWaitFor(goctx, ctx, org, process, sel)
 				if err != nil {
 					return err
 				}
-				task, found := findTask(tasks, sel)
-				if found && taskIsComplete(task) {
-					if err := ctx.RenderItem(taskListColumns, taskRow(task), task); err != nil {
+				if task != nil && taskIsComplete(*task) {
+					if err := ctx.RenderItem(taskListColumns, taskRow(*task), *task); err != nil {
 						return err
 					}
-					if answer := taskAnswer(task); answer == answerRejected || answer == answerNone {
-						return &NotApprovedError{Task: sel, Answer: answer, By: taskCompleter(task)}
+					if answer := taskAnswer(*task); answer == answerRejected || answer == answerNone {
+						return &NotApprovedError{Task: sel, Answer: answer, By: taskCompleter(*task)}
 					}
 					ctx.Infof("task %q is complete\n", sel)
 					return nil
 				}
 
-				status := "not found"
-				if found {
-					status = task.Status
-				}
-				if task.ArchivedAt != nil {
-					status = "deleted, or in an archived process"
-				}
 				remaining := time.Until(deadline)
 				if remaining <= 0 {
 					return fmt.Errorf("timed out after %s waiting for task %q to complete (last status: %s)", timeout, sel, status)
@@ -591,22 +588,71 @@ func taskItems(ts []tallyfy.Task) []any {
 	return items
 }
 
-// findTask returns the first task whose ID equals sel or whose title matches
-// sel case-insensitively. A task with no time in ArchivedAt comes before the others.
-// The others still count, because an archived process has no other tasks.
-func findTask(tasks []tallyfy.Task, sel string) (match tallyfy.Task, found bool) {
+// taskToWaitFor returns the task of a process that sel names, and its status. It
+// returns nil and the reason while there is no such task.
+func taskToWaitFor(goctx context.Context, ctx *Context, org, process, sel string) (*tallyfy.Task, string, error) {
+	tasks, _, err := ctx.API.ListRunTasks(goctx, org, process, tallyfy.ListOptions{All: true})
+	if err != nil {
+		return nil, "", err
+	}
+	matches := findTasks(tasks, sel)
+	if len(matches) == 0 {
+		return nil, "not found", nil
+	}
+	status, choose := matches[0].Status, len(matches) > 1
+	if matches[0].ArchivedAt != nil {
+		// Only the process says whether the tasks were deleted or archived with it.
+		run, _, err := ctx.API.GetProcess(goctx, org, process, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		if run.ArchivedAt == nil {
+			return nil, "deleted", nil
+		}
+		status += ", in an archived process"
+		choose = !sameAnswer(matches)
+	}
+	if choose {
+		ids := make([]string, 0, len(matches))
+		for _, t := range matches {
+			ids = append(ids, t.ID)
+		}
+		return nil, "", &UsageError{Msg: fmt.Sprintf("ambiguous task %q in process %s: it matches %d tasks (%s) - use --task <ID> instead",
+			sel, process, len(ids), strings.Join(ids, ", "))}
+	}
+	return &matches[0], status, nil
+}
+
+// findTasks returns the task whose ID equals sel, or else the tasks whose title matches
+// sel case-insensitively. Tasks with a time in ArchivedAt are in the result only when
+// every match has one.
+func findTasks(tasks []tallyfy.Task, sel string) []tallyfy.Task {
+	var live, archived []tallyfy.Task
 	for _, t := range tasks {
-		if t.ID != sel && !strings.EqualFold(t.Title, sel) {
-			continue
-		}
-		if t.ArchivedAt == nil {
-			return t, true
-		}
-		if !found {
-			match, found = t, true
+		switch {
+		case t.ID == sel:
+			return []tallyfy.Task{t}
+		case !strings.EqualFold(t.Title, sel):
+		case t.ArchivedAt == nil:
+			live = append(live, t)
+		default:
+			archived = append(archived, t)
 		}
 	}
-	return match, found
+	if len(live) > 0 {
+		return live
+	}
+	return archived
+}
+
+// sameAnswer reports whether the tasks are all open, or all complete with one answer.
+func sameAnswer(tasks []tallyfy.Task) bool {
+	for _, t := range tasks[1:] {
+		if taskIsComplete(t) != taskIsComplete(tasks[0]) || taskAnswer(t) != taskAnswer(tasks[0]) {
+			return false
+		}
+	}
+	return true
 }
 
 // taskIsComplete reports whether a task has reached a completed state.
