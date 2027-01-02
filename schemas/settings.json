@@ -114,7 +114,7 @@
         },
         "forceOrg": {
           "type": "string",
-          "description": "Managed scope only: the one organization that commands can act in. `tallyfy api` refuses a request that names another one in its path, or in the field tenant, org or organization_id of its query or of a JSON body."
+          "description": "Managed scope only: the one organization that commands can act in. `tallyfy api` refuses a request that names another one in its path, or in the field tenant, org or organization_id at any level of its query or of its JSON body, and a request whose query or body it cannot read in full."
         }
       }
     },

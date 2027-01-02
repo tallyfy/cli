@@ -22,7 +22,7 @@ func init() {
   tallyfy update           # update to the latest release on your channel
   tallyfy update --check   # report whether an update is available, install nothing
 
-With --dry-run the command names the version that it would install, and installs
+With --dry-run the command names the newest version on your channel, and installs
 nothing.
 
 Downloaded binaries are verified against the release checksums before the

@@ -73,7 +73,7 @@ Name a blueprint by its ID, not by its title. `tallyfy blueprint list` shows eac
 
 ## What the CLI is for
 
-- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and the kick-off form across, and points the variables in your texts at the new fields. Before it creates anything, it checks the file against the org. When the org lacks a blueprint that a step launches, or a list or a list column that a field uses, the import stops with exit code 7. It leaves off what the org would refuse, such as an assignee who is not in that org, and a warning names each one. Another warning is about what the file does not hold, such as job titles and tags. Automations are not copied yet. `tallyfy blueprint import --help` says more about each of these. An export says so when the file holds guests' email addresses or webhook addresses, because those should not go into a public repository.
+- **Workflows as code.** Export a blueprint to JSON, commit it, review changes in a pull request, and promote the same definition from a sandbox org to production. The import brings the steps, milestones, form fields and the blueprint's own kick-off form across, and points the variables in your texts at the new fields. When the original was published, the import publishes the new blueprint too, and it exits with code 9 when it cannot. Before it creates anything, it looks in the org for the blueprints that a step launches, and for the lists and list columns that a field uses. When the org lacks one of them, the import stops with exit code 7. Only an administrator sees every list, so anybody else gets a warning about a list that they cannot see. The import leaves off an assignee, a guest or a default tag that the org would refuse, and a warning names each one. It does not check a kick-off form that the blueprint borrows from another one, or a default folder for its processes. Another warning is about what the file does not hold, such as job titles and tags. Automations are not copied yet. `tallyfy blueprint import --help` says more about each of these. An export says so when the file holds guests' email addresses or webhook addresses, because those should not go into a public repository.
   ```sh
   tallyfy blueprint export bp_123 --org org_sandbox > blueprints/onboarding.json
   tallyfy blueprint import blueprints/onboarding.json --org org_prod --dry-run
@@ -155,8 +155,8 @@ An organization can set rules for everyone who uses a computer, in its managed s
 
 - A deny rule there blocks, and an ask rule there asks, also when your own settings allow the command. Only an allow rule in the managed settings answers a managed ask rule.
 - With `permissions.allowManagedRulesOnly`, only the allow rules there count. A command that none of them matches is refused. That includes commands that only read, and commands that an ask rule there names.
-- If a limit there cannot be read, such as a deny rule or the whole file, the commands that rules cover stop with exit code 4. The message names the file. `tallyfy doctor`, `config` and `update` still run.
-- `auth.forceOrg` is the one organization that commands can act in. For `tallyfy api` it covers the path of the request, and the fields `tenant`, `org` and `organization_id` of its query and of a JSON body.
+- If a limit there cannot be read, such as a deny rule or the whole file, the commands that rules cover stop with exit code 4. The message names the file. `tallyfy doctor`, `config` and `update` still run. A key in `permissions` or `auth` there that this version does not know gets a warning.
+- `auth.forceOrg` is the one organization that commands can act in. For `tallyfy api` it covers the path of the request, and the fields `tenant`, `org` and `organization_id` at every level of its query and of its JSON body.
 - `auth.apiKeyHelper` supplies the API token, and `update.channel` is the channel that `tallyfy update` uses. `telemetry.enabled` and `update.autoUpdate` turn usage telemetry and the daily check for a new version on or off.
 
 Answering an approval task has its own verbs, `Task(approve)` and `Task(reject)`. A deny rule, an ask rule or a hook matcher for `Task(complete)` applies to both of them too, and an allow rule for `Task(complete)` does not.
@@ -175,6 +175,8 @@ Every command that deletes runs the `PreDelete` and `PostDelete` hooks. A hook m
 |---------|-----------------|-----------------------|
 | `tallyfy blueprint automation delete` | `Blueprint(automation)` | `automation` |
 | a delete that you send with `tallyfy api` | `Api(request)` | `api`, and the ID is the method and the path |
+
+With a managed `auth.forceOrg`, a deny rule, an ask rule or a delete hook, `tallyfy api` has to read the whole request first. It refuses one whose query or body it cannot read in full, such as a body that is not JSON, with exit code 4.
 
 On Windows, a hook that names a program or a script without a path gets it from your `PATH`, and not from the current folder. For one in the current folder, write `.\name` or its full path. The same goes for `auth.apiKeyHelper`.
 
@@ -203,7 +205,7 @@ tallyfy update --check
 tallyfy update
 ```
 
-At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the version that it would install, and installs nothing.
+At a terminal, the CLI looks for a newer version once a day and says so when there is one. For that it asks GitHub for the newest release, without a token, and sends nothing about you or your data. Set `update.autoUpdate` to `false` to turn it off. `tallyfy update --dry-run` names the newest version on your channel, and installs nothing.
 
 (If you installed via Homebrew, use `brew upgrade tallyfy/tap/tallyfy` instead.)
 
